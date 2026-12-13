@@ -11,3 +11,21 @@ coverage/
 *.log
 Thumbs.db
 .DS_Store
+
+# Local AI agent tools and skills
+.agent/
+.agents/
+.impeccable/
+.taste-skill/
+.playwright/
+node_modules/
+skills-lock.json
+
+# Internal development documentation
+astar_planner.html
+TECHNICAL_AUDIT.md
+DESIGN_SYSTEM.md
+DEVELOPMENT_ROADMAP.md
+FINAL_DESIGN_SYSTEM.md
+HARDWARE_REQUIREMENTS.md
+PHASE*_VALIDATION_REPORT.md
