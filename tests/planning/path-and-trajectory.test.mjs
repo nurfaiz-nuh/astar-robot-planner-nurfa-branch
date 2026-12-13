@@ -5,7 +5,7 @@ import {
   DEFAULT_START,
   getDefaultParams,
   validateParams
-} from '../js/core/constants.js';
+} from '../../js/core/constants.js';
 import {
   computeBlockedGrid,
   computeSafetyRadius,
@@ -14,14 +14,14 @@ import {
   gridSizeForCell,
   resampleWallGrid,
   snapPoint
-} from '../js/core/grid.js';
-import { buildSearchSnapshot, findPath } from '../js/core/astar.js';
-import { analyzeTrajectory } from '../js/core/kinematics.js';
+} from '../../js/core/grid.js';
+import { buildSearchSnapshot, findPath } from '../../js/core/astar.js';
+import { analyzeTrajectory } from '../../js/core/kinematics.js';
 import {
   computeAngularProfile,
   computeLinearProfile,
   generateTrajectory
-} from '../js/core/trajectory.js';
+} from '../../js/core/trajectory.js';
 
 function approx(actual, expected, tol = 1e-4, label = '') {
   assert.ok(
@@ -140,8 +140,8 @@ test('3. 180-degree turn (facing West, Goal due East -> 180 deg pivot + straight
   approx(traj.summary.totalTimeSec, 5.0, 1e-6, '180 deg + 40 cm total time');
 });
 
-// 4. Jalur dengan beberapa waypoint (Baseline Phase 1 Regression + A* Trace Parity)
-test('4. Multi-waypoint baseline Maze Panduan — Phase 1 parity & recordTrace identity', () => {
+// 4. Multi-waypoint baseline maze regression + A* trace parity
+test('4. Multi-waypoint baseline maze — reference parity & recordTrace identity', () => {
   const params = getDefaultParams();
   const cell = 2;
   const N = gridSizeForCell(cell);
@@ -159,10 +159,10 @@ test('4. Multi-waypoint baseline Maze Panduan — Phase 1 parity & recordTrace i
   assert.ok(traced.trace.length > 0, 'trace recorded');
 
   const plan = analyzeTrajectory(fast.cells, cell, DEFAULT_HEADING, params);
-  approx(plan.len, 236.0, 1e-6, 'Phase 1 baseline len');
-  assert.equal(plan.cs.length - 1, 118, 'Phase 1 baseline cells');
-  assert.equal(plan.turns, 4, 'Phase 1 baseline turns');
-  approx(plan.time, 19.5, 0.05, 'Phase 1 baseline time');
+  approx(plan.len, 236.0, 1e-6, 'Reference baseline len');
+  assert.equal(plan.cs.length - 1, 118, 'Reference baseline cells');
+  assert.equal(plan.turns, 4, 'Reference baseline turns');
+  approx(plan.time, 19.5, 0.05, 'Reference baseline time');
   assert.equal(plan.wp.length, 6, 'S + 5 waypoints');
   assert.equal(plan.totalRotationDeg, 360, '4 x 90 deg turns');
 

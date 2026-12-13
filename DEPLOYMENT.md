@@ -1,38 +1,36 @@
-# DEPLOYMENT.md — Panduan Deployment Web Statis (GitHub Pages)
+# Deployment Guide (Static Hosting & GitHub Pages)
 
-Aplikasi **A* Robot Planner** (Phase 6 Final Release) dibangun menggunakan Vanilla HTML, CSS, dan JavaScript ES Modules tanpa backend, tanpa bundler wajib, dan tanpa kredensial tertanam, sehingga siap di-deploy ke **GitHub Pages** maupun layanan hosting statis HTTPS lainnya.
+**A* Robot Planner** is built with Vanilla HTML, CSS, and JavaScript ES Modules with no backend, no mandatory build step, and no embedded credentials. It can be deployed directly to **GitHub Pages** or any static HTTPS hosting provider.
 
 ---
 
-## 1. Jaminan Kompatibilitas Subpath & Produksi
+## 1. Static Hosting Compatibility
 
-- **Relative Asset Paths (`./`):** Seluruh stylesheet (`./css/*.css`), skrip modul (`./js/main.js`), dan impor ES Module memakai path relatif. Aplikasi berjalan identik pada root domain (`https://user.github.io/`) maupun subpath repositori (`https://user.github.io/<nama-repo>/`).
-- **Hash-Based Workspace Routing (`#overview` – `#settings`):** Navigasi 9 workspace menggunakan *URL fragment* (`#planner`, `#trajectory`, `#simulation`, `#hardware`, `#monitor`, `#projects`, `#reports`, `#settings`, `#overview`) sehingga tidak pernah menghasilkan 404 saat halaman di-refresh di static hosting tanpa konfigurasi server rewrite.
-- **`.nojekyll`:** File `.nojekyll` disertakan agar GitHub Pages tidak memproses direktori melalui Jekyll dan melayani seluruh ES Modules secara langsung.
-- **Zero Localhost Dependency:** `server.mjs` hanya dipakai untuk pengembangan lokal (`node server.mjs`); versi produksi berjalan sepenuhnya sebagai berkas statis.
-- **Browser-Local Persistence:** Manajemen proyek memakai **IndexedDB** lokal di browser pengguna (`astar_robot_planner_db`) tanpa membutuhkan server basis data.
-- **Mobile & Safe-Area Ready:** Menggunakan `viewport-fit=cover` dan `env(safe-area-inset-bottom)` dengan 0px overflow horizontal di viewport mobile (`390×844`) maupun tablet (`820×1180`).
+- **Relative Asset Paths (`./`):** All stylesheets (`./css/*.css`), entry scripts (`./js/main.js`), and ES module imports use relative paths, ensuring full compatibility on both root domains (`https://<user>.github.io/`) and repository subpaths (`https://<user>.github.io/<repo>/`).
+- **Hash-Based Workspace Routing (`#overview` – `#settings`):** Workspace navigation uses URL fragments (`#planner`, `#trajectory`, `#simulation`, `#hardware`, `#monitor`, `#projects`, `#reports`, `#settings`, `#overview`), avoiding 404 responses on page reload without server-side URL rewriting.
+- **`.nojekyll`:** Included in the repository root so GitHub Pages serves ES module files directly without Jekyll processing.
+- **Client-Side Persistence:** Project management stores scenarios locally in browser **IndexedDB** (`astar_robot_planner_db`) without requiring an external database.
 - **HTTPS & Web Serial Feature Detection:**
-  - GitHub Pages menyediakan **HTTPS** secara otomatis (syarat wajib Web Serial API).
-  - Aplikasi mendeteksi dukungan `navigator.serial` secara dinamis. Pada browser yang tidak mendukung Web Serial (mis. Firefox / Safari / mobile), tombol `Hubungkan Web Serial` dinonaktifkan otomatis dengan keterangan yang jelas, sementara **Mock (Offline) Mode**, **Manual Serial Log Import**, **Simulasi**, dan **Ekspor Laporan/Firmware** tetap berfungsi 100%.
+  - GitHub Pages automatically serves content over **HTTPS**, which is required by the Web Serial API.
+  - The application dynamically detects `'serial' in navigator`. On browsers without Web Serial support (such as Firefox, Safari, or mobile browsers), the Web Serial connect button is disabled with an informative tooltip while Mock mode, manual log import, planning, simulation, firmware generation, and reporting remain fully functional.
 
 ---
 
-## 2. Langkah Deployment ke GitHub Pages (GitHub Actions)
+## 2. Deploying to GitHub Pages via GitHub Actions
 
-1. Inisialisasi repositori Git di folder `UAS` (jika belum ada) dan push ke branch `main` di GitHub (pastikan hanya berkas proyek yang di-commit, bukan `node_modules/`).
-2. Buka tab **Settings → Pages** pada repositori GitHub Anda.
-3. Pada bagian **Build and deployment → Source**, pilih **GitHub Actions**.
-4. Workflow [.github/workflows/deploy-pages.yml](.github/workflows/deploy-pages.yml) akan memaketkan `index.html`, `astar_planner.html`, `.nojekyll`, `css/`, dan `js/` ke artefak `_site` lalu menerbitkannya ke URL HTTPS GitHub Pages.
-
-> **Catatan Otorisasi:** Workflow dan berkas konfigurasi telah disiapkan dan diverifikasi secara lokal, namun belum dipublikasikan ke repositori eksternal tanpa otorisasi pengguna.
+1. Push the repository to the `main` branch on GitHub.
+2. Open **Settings → Pages** in your GitHub repository.
+3. Under **Build and deployment → Source**, select **GitHub Actions**.
+4. The workflow in [.github/workflows/deploy-pages.yml](./.github/workflows/deploy-pages.yml) bundles `index.html`, `.nojekyll`, `css/`, and `js/` into `_site` and deploys it automatically on pushes to `main` (or manually via `workflow_dispatch`).
 
 ---
 
-## 3. Menjalankan Secara Lokal (Development)
+## 3. Local Development Server
 
-```powershell
-node server.mjs
+Run the included Node.js static server locally:
+
+```bash
+npm start
 ```
 
-Buka `http://127.0.0.1:4173/index.html` untuk aplikasi final 9-workspace atau `http://127.0.0.1:4173/astar_planner.html` untuk baseline original Phase 1.
+Then open `http://127.0.0.1:4173/index.html`.

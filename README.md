@@ -1,76 +1,121 @@
-# A* Robot Planner — Robotics Engineering Workspace
+# A* Robot Planner
 
-Aplikasi web rekayasa berbasis **Vanilla HTML, CSS, dan JavaScript ES Modules** (tanpa framework, tanpa backend) untuk perancangan jalur maze `122×122 cm` dengan algoritma **A\***, analisis trajectory & kinematika *differential drive*, simulasi kinematika real-time, integrasi hardware multi-MCU (**Arduino Nano ATmega328P** & keluarga **ESP32**), komunikasi serial terproteksi, persistensi proyek IndexedDB, dan generasi laporan teknik.
+A browser-based robotics engineering workstation for 2D grid path planning, differential-drive kinematics simulation, multi-MCU hardware integration, serial telemetry monitoring, and engineering report generation.
 
----
-
-## Fitur Utama (9 Workspace Terintegrasi)
-
-1. **Overview:** Ringkasan real-time proyek aktif, perencanaan A\*, simulasi, kompatibilitas hardware, dan proyek tersimpan.
-2. **Planner:** Editor maze `122×122 cm` HiDPI (`1 / 2 / 4 cm`), inflasi zona aman C-space, preset peta + `Undo`, Visualisasi A\* (*Open/Closed Set* & `g/h/f`), serta inspector parameter robot.
-3. **Trajectory:** Profil kecepatan trapesium/segitiga untuk gerak lurus & *pivot turn* (`v = 0`), referensi *arc turn*, 6 grafik teknik HiDPI dengan hover crosshair, tabel segmen & waypoint.
-4. **Simulation:** Simulasi kinematika *differential drive* dengan *fixed timestep* (`0.01 s`), deteksi tabrakan OBB dinding/batas arena, serta perbandingan *Planned vs Simulated Trajectory* (CTE & Final Error).
-5. **Hardware:** Multi-MCU Board Registry (Arduino Nano Classic + 5 varian ESP32 + extension hooks STM32/RP2040), Modular Component Registry, Pin Mapping Editor, Compatibility Validator 11-titik (`PASS`/`WARNING`/`BLOCKED`), meteran estimasi SRAM/Flash, dan Multi-MCU Firmware Generator (`.ino`).
-6. **Monitor:** Protokol Serial v1 melalui Web Serial API & Mock (Offline) Mode, keselamatan motor eksplisit (`ARM/DISARM/E-STOP/GO/Clear Fault`), telemetri langsung, dan Manual Serial Log Fallback.
-7. **Projects:** Persistensi lokal **IndexedDB** dengan skema JSON berversi `1.0.0` (+ migrasi `0.9.x`), dialog konfirmasi hapus, ekspor/impor JSON, dan perbandingan antarskenario.
-8. **Reports:** Generator laporan teknik selektif 15 bagian dengan pratinjau langsung A4, ekspor HTML standalone, Print-to-PDF native, 4 ekspor CSV bermetadata, dan label klasifikasi sumber data eksplisit.
-9. **Settings:** Preferensi ruang kerja fungsional, pintasan keyboard, dan informasi dukungan browser.
+Built with **Vanilla HTML, CSS, and JavaScript ES Modules** — no frontend framework, no bundler, and no backend server required.
 
 ---
 
-## Menjalankan Secara Lokal
+## Capabilities
 
-```powershell
-node server.mjs
-```
-- **Aplikasi Utama:** `http://127.0.0.1:4173/index.html`
-- **Baseline Original (Utuh):** `http://127.0.0.1:4173/astar_planner.html`
-
----
-
-## Pengujian & Regresi Otomatis
-
-```powershell
-# Unit & regression tests (37/37 PASS)
-node tests/verify-phase2-math.mjs
-node tests/verify-phase3-sim.mjs
-node tests/hardware/verify-phase4-hardware.mjs
-node tests/phase5/verify-phase5-data.mjs
-
-# Verifikasi kompilasi firmware lokal (membutuhkan arduino-cli + core terpasang)
-node tests/firmware/verify-phase4-compile.mjs
-```
+- **Maze Editor & A\* Path Planning (`Planner`)**
+  - Interactive `122 × 122 cm` arena editor with configurable grid resolution (`1 cm`, `2 cm`, `4 cm`), circular configuration-space (C-space) obstacle inflation, map presets, and undo history.
+  - 4-directional A\* pathfinding with configurable turn penalty, start heading (`0°`, `90°`, `180°`, `-90°`), and step-by-step search visualization showing Open Set, Closed Set, active expansion node, and `g(n) / h(n) / f(n)` scores.
+- **Trajectory & Kinematics Analysis (`Trajectory`)**
+  - Segment-based trapezoidal and triangular velocity profiles for straight motion and in-place pivot turns (`v = 0`), plus arc-turn reference kinematics and encoder tick resolution.
+  - Six interactive HiDPI Canvas 2D engineering plots (Position X, Position Y, Linear Velocity, Angular Velocity, Linear Acceleration, and Left/Right Wheel Angular Velocity `ωL & ωR`) with synchronized hover crosshair readouts.
+- **Differential Drive Simulation (`Simulation`)**
+  - Fixed-timestep (`dt = 0.01 s`) numerical kinematics integration with oriented rectangular robot footprint, independent wheel geometry, OBB-vs-wall and arena boundary collision detection, playback speed controls (`0.25×`–`4×`), and planned-vs-simulated trajectory comparison (Cross-Track Error RMSE and final position error).
+- **Multi-MCU Hardware Integration & Firmware Generation (`Hardware`)**
+  - Hardware Abstraction Layer (HAL) architecture separating platform-independent robotics core logic from MCU platform adapters, board profiles, and modular component drivers.
+  - 11-point compatibility validator checking MCU support, pin conflicts, pin capabilities, PWM/timer/interrupt resources, I2C/UART peripherals, voltage-level compatibility (`5V ↔ 3.3V`), SRAM/Flash estimates, and library dependencies (`PASS` / `WARNING` / `BLOCKED`).
+  - Validated `.ino` firmware generation with build instructions for `arduino-cli`.
+- **Serial Monitoring & Safety Controls (`Monitor`)**
+  - Compact versioned serial protocol (`v1`) over the browser Web Serial API (where supported), with an offline Mock transport for testing without hardware and a manual serial log importer with canvas overlay and CTE calculation.
+  - Explicit safety states: motor outputs disarmed by default, `ARM` / `DISARM` / `E-STOP` / `GO` / `CLEAR_FAULT` commands, communication timeout handling, and safe stop on disconnect.
+- **Project Persistence & Reporting (`Projects`, `Reports`)**
+  - Browser-local project storage powered by **IndexedDB** with a versioned JSON schema (`1.0.0`), import validation, legacy schema migration, and cross-scenario comparison.
+  - Selective 15-section engineering report generator with live A4 preview, standalone HTML download, native Print-to-PDF export, metadata-rich CSV exports, and explicit data provenance tags (`PLANNED`, `SIMULATED`, `MOCK`, `PHYSICAL: NOT TESTED`).
 
 ---
 
-## Struktur Proyek
+## Supported MCU Platforms
+
+| MCU Family | Supported Boards / Targets | Core / Framework | Notes |
+|---|---|---|---|
+| **Arduino AVR** | Arduino Nano Classic (`ATmega328P`, New & Old Bootloader) | `arduino:avr` | `PROGMEM` waypoint storage, compact SRAM profile |
+| **Espressif ESP32** | `ESP32`, `ESP32-S2`, `ESP32-S3`, `ESP32-C3`, `ESP32-C6` | `esp32:esp32` | Variant-aware GPIO, LEDC PWM, I2C, and connectivity checks |
+| **Future Extensions** | `STM32`, `RP2040` | Extension hooks | Modular board & component registries without core rewrites |
+
+> **Hardware Verification Notice:** Default robot dimensions (`12 × 14 cm`), wheel geometry (`r = 3.25 cm`, `L = 13 cm`), pin mappings, and motion limits are provisional configurable simulation assumptions until measured and verified on physical hardware. Generated firmware and simulated trajectories are never labeled as physical hardware measurements.
+
+---
+
+## Architecture
 
 ```text
-UAS/
-├── index.html                  # Aplikasi final 9-workspace
-├── astar_planner.html          # Baseline original Phase 1 (dipertahankan utuh)
-├── server.mjs                  # Server HTTP statis untuk pengembangan lokal
-├── css/                        # tokens.css, base.css, layout.css, components.css
+.
+├── index.html                  # Multi-workspace application shell (9 workspaces)
+├── server.mjs                  # Zero-dependency static server for local development
+├── css/                        # Design tokens, base styles, shell layout, and components
 ├── js/
-│   ├── main.js                 # Entry point & orkestrasi state
-│   ├── core/                   # constants, grid, astar, kinematics, trajectory, logParser
-│   ├── sim/                    # differentialDrive, robotState, collisionDetection, trajectoryComparison, simulationEngine
-│   ├── hardware/               # boardRegistry, componentRegistry, compatibilityValidator, configurationManager, firmwareGenerator, telemetryParser, serialTransport
-│   ├── data/                   # projectSchema, projectStorage, dataExporter, engineeringReport
-│   ├── export/                 # reportGenerator, firmwareExporter
-│   └── ui/                     # appShell, canvasRenderer, robotRenderer, chartRenderer, controls, simControls, hardwareWorkspace, projectWorkspace
-├── firmware/                   # Core, HAL, AVR/ESP32 adapters, component drivers, protocol v1
-├── tests/                      # Automated math, sim, hardware, compile, and data tests
+│   ├── main.js                 # Application entry point and state orchestration
+│   ├── core/                   # Grid, C-space, A* search, kinematics, trajectory, log parser
+│   ├── sim/                    # Differential drive model, collision detection, simulation engine
+│   ├── hardware/               # Board & component registries, validator, firmware generator, serial transport
+│   ├── data/                   # Versioned project schema, IndexedDB storage, CSV & report generators
+│   ├── export/                 # Text report & download utilities
+│   └── ui/                     # Shell controller, HiDPI canvas/robot/chart renderers, workspace controllers
+├── firmware/                   # Layered C++ robotics core, HAL interfaces, AVR/ESP32 adapters, drivers, protocol v1
+├── tests/
+│   ├── planning/               # A* pathfinding, grid resampling, and trajectory profile tests
+│   ├── simulation/             # Differential drive kinematics, collision, and playback tests
+│   ├── hardware/               # Registries, 11-point validator, firmware generator, and serial protocol tests
+│   ├── firmware/               # Optional arduino-cli compilation verification across target boards
+│   └── data/                   # Project schema, migration, storage, CSV, report, and static deployment tests
 └── .github/workflows/          # GitHub Pages static deployment workflow
 ```
 
 ---
 
-## Dokumentasi Lengkap
+## Requirements
 
-- [FINAL_USER_GUIDE.md](./FINAL_USER_GUIDE.md) — Panduan penggunaan seluruh workspace & fitur
-- [FINAL_DESIGN_SYSTEM.md](./FINAL_DESIGN_SYSTEM.md) — Sistem desain final Phase 6 (*Precision Robotics Engineering Workspace*)
-- [DEPLOYMENT.md](./DEPLOYMENT.md) — Panduan deployment statis GitHub Pages
-- [HARDWARE_REQUIREMENTS.md](./HARDWARE_REQUIREMENTS.md) — Spesifikasi, pinout provisional & batas verifikasi hardware fisik
-- [DEVELOPMENT_ROADMAP.md](./DEVELOPMENT_ROADMAP.md) — Status penyelesaian Phase 1–6
-- Laporan Validasi: [Phase 1](./PHASE1_VALIDATION_REPORT.md) · [Phase 2](./PHASE2_VALIDATION_REPORT.md) · [Phase 3](./PHASE3_VALIDATION_REPORT.md) · [Phase 4](./PHASE4_VALIDATION_REPORT.md) · [Phase 5](./PHASE5_VALIDATION_REPORT.md) · [Phase 6](./PHASE6_VALIDATION_REPORT.md)
+- **Browser:** Any modern desktop or mobile browser with ES Modules and IndexedDB support (Chromium-based browser over HTTPS or `localhost` is required for live Web Serial API connections; Mock mode and manual log import work in all browsers).
+- **Node.js:** Version `18+` (recommended `20+`) for running the local development server and automated test suite.
+- **Optional Firmware Compilation:** `arduino-cli` with `arduino:avr` and/or `esp32:esp32` board cores installed to run the firmware compilation test script.
+
+---
+
+## Quick Start
+
+Start the local static development server:
+
+```bash
+npm start
+# or
+node server.mjs
+```
+
+Open `http://127.0.0.1:4173/index.html` in your browser.
+
+---
+
+## Running Tests
+
+Run the full automated regression suite (37 tests across planning, simulation, hardware/protocol, and data/reporting):
+
+```bash
+npm test
+```
+
+Run individual test suites:
+
+```bash
+npm run test:planning      # A* pathfinding, waypoints, and trajectory profiles (9 tests)
+npm run test:simulation    # Differential drive kinematics and collision detection (10 tests)
+npm run test:hardware      # Board/component registries, validator, firmware gen, protocol v1 (12 tests)
+npm run test:data          # Project schema, storage, CSV exports, reports, deployment checks (6 tests)
+```
+
+Optional firmware compilation check (requires `arduino-cli` on `PATH` or `ARDUINO_CLI` environment variable):
+
+```bash
+npm run test:firmware
+```
+
+---
+
+## Documentation
+
+- [USER_GUIDE.md](./USER_GUIDE.md) — Workspace walkthrough, controls, keyboard shortcuts, and safety practices
+- [DEPLOYMENT.md](./DEPLOYMENT.md) — Static hosting setup and GitHub Pages deployment guide

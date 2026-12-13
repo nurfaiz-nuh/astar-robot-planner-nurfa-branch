@@ -27,7 +27,7 @@ jobs:
       - name: Prepare static production bundle
         run: |
           mkdir -p _site
-          cp index.html astar_planner.html .nojekyll _site/
+          cp index.html .nojekyll _site/
           cp -r css js _site/
 
       - name: Setup Pages

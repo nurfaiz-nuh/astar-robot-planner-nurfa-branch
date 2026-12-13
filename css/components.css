@@ -310,7 +310,7 @@
   color: var(--state-danger-ink);
 }
 
-/* Buttons — Taste Skill Tactile Step & Press (One Primary Filled Accent per View) */
+/* Buttons — Tactile Step & Press (One Primary Filled Accent per View) */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -749,7 +749,7 @@
   background-color: var(--state-danger);
 }
 
-/* Tables — Horizontal Hairlines Only (Taste Skill .rows Rhythm) */
+/* Tables — Horizontal Hairlines Only */
 .table-scroll {
   overflow-x: auto;
 }
@@ -1071,7 +1071,7 @@
   max-width: 56ch;
 }
 
-/* Quick Launch Cards (Overview) — Taste Skill 2px Hover Lift */
+/* Quick Launch Cards (Overview) — 2px Hover Lift */
 .quick-action-btn {
   display: flex;
   flex-direction: column;

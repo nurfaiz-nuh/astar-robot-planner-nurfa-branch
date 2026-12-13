@@ -272,7 +272,7 @@ await test('12. Mock transport: Safe-boot disarmed, ARM/GO, E-STOP, and communic
   assert.equal(client.connected, false);
 });
 
-console.log(`ALL ${results.length} PHASE 4 HARDWARE & PROTOCOL TESTS PASSED:`);
+console.log(`ALL ${results.length} HARDWARE & SERIAL PROTOCOL TESTS PASSED:`);
 for (const r of results) {
   console.log(`  [PASS] ${r.name}`);
 }

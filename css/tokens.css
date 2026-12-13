@@ -1,7 +1,7 @@
 :root {
   color-scheme: dark;
 
-  /* Taste Skill "charcoal-room-sage" — Warm Carbon & Precision Sage */
+  /* Warm Carbon & Precision Sage Palette */
   --bg-canvas: #141514;
   --bg-sidebar: #181918;
   --bg-surface: #1e201e;
@@ -57,7 +57,7 @@
   --layer-closed: #8e948e;
   --layer-wall: #5c615d;
 
-  /* Typography — Taste Skill "manrope" Pairing (Sentence case, nothing under 13px) */
+  /* Typography — Manrope + JetBrains Mono (Sentence case, 13px minimum) */
   --font-sans: 'Manrope', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
 
@@ -91,7 +91,7 @@
   --space-6: 32px;
   --space-8: 40px;
 
-  /* Taste Skill Motion Tokens (cubic-bezier(.2,.8,.2,1), no overshoot) */
+  /* Motion Tokens (cubic-bezier(.2,.8,.2,1), no overshoot) */
   --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
   --m-in: 150ms;
   --m-out: 120ms;

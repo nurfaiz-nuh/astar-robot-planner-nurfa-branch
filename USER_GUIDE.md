@@ -1,68 +1,68 @@
-# FINAL_USER_GUIDE.md — Panduan Pengguna A* Robot Planner
+# A* Robot Planner — User Guide
 
-**A* Robot Planner** adalah *web-based robotics engineering workspace* untuk merancang lintasan maze `122×122 cm` dengan algoritma A\*, menganalisis trajectory & kinematika *differential drive*, mensimulasikan gerak robot, mengonfigurasi hardware multi-MCU (Arduino Nano & ESP32), memantau telemetri serial, mengelola proyek lokal, dan menghasilkan laporan teknik.
+**A* Robot Planner** is a browser-based robotics engineering workstation for `122 × 122 cm` maze path planning with A\*, differential-drive trajectory and kinematics analysis, fixed-timestep simulation, multi-MCU hardware integration (Arduino Nano & ESP32 family), serial telemetry monitoring, browser-local project persistence, and engineering report export.
 
 ---
 
-## 1. Menjalankan Aplikasi
+## 1. Running the Application
 
-### Mode Lokal (Pengembangan)
-Jalankan server statis lokal dari direktori `UAS`:
-```powershell
-node server.mjs
+### Local Development
+Start the included static server from the repository root:
+
+```bash
+npm start
 ```
-Buka browser Chromium (Chrome/Edge disarankan bila ingin menggunakan Web Serial API) di:
-- **Aplikasi Utama:** `http://127.0.0.1:4173/index.html`
-- **Baseline Original Phase 1:** `http://127.0.0.1:4173/astar_planner.html`
 
-### Mode Web Statis (GitHub Pages / HTTPS)
-Aplikasi berjalan 100% di sisi klien tanpa server backend (lihat [DEPLOYMENT.md](./DEPLOYMENT.md)).
+Open `http://127.0.0.1:4173/index.html` in your browser. A Chromium-based browser (Chrome or Edge) is recommended if you plan to connect physical boards via the Web Serial API.
+
+### Static Web Hosting (GitHub Pages / HTTPS)
+The application runs 100% client-side with zero backend dependencies. See [DEPLOYMENT.md](./DEPLOYMENT.md) for deployment instructions.
 
 ---
 
-## 2. Navigasi 9 Workspace
+## 2. Workspaces & Controls
 
-Gunakan sidebar kiri (dapat diperkecil via tombol toggle di header sidebar) atau pintasan keyboard `Alt+1` s/d `Alt+9`:
+Switch between the nine workspaces via the left navigation sidebar (collapsible to an icon rail) or keyboard shortcuts `Alt+1` through `Alt+9`:
 
-1. **Overview (`Alt+1`):** Ringkasan kondisi proyek aktif, panjang jalur, waktu trajectory, status simulasi, validasi hardware, proyek tersimpan terbaru, dan tombol aksi cepat.
+1. **Overview (`Alt+1`):** Real-time summary of the active project, A\* path metrics, trajectory timing, simulation state, hardware compatibility status, recent saved projects, and quick navigation actions.
 2. **Planner (`Alt+2`):**
-   - **Menggambar Arena:** Pilih alat `Tembok (1)`, `Hapus (2)`, `Start (3)`, `Goal (4)` lalu klik atau drag di kanvas. Gunakan `Ctrl+Z` / `Undo` untuk membatalkan.
-   - **Grid & Preset:** Ubah resolusi grid (`1 / 2 / 4 cm`), arah awal robot (`0° / 90° / 180° / -90°`), toggle `C-Space`, atau muat preset `Goal 1`, `Goal 2`, dan `Maze Panduan`.
-   - **Visualisasi A\*:** Klik `Mulai A*` atau `Langkah` untuk mengamati *Open Set*, *Closed Set*, node aktif, serta nilai `g(n), h(n), f(n)` saat mengarahkan kursor.
-   - **Parameter Robot (Inspector Kanan):** Ubah dimensi robot, roda, encoder, kecepatan/percepatan linear & sudut (seluruh nilai awal bertanda **asumsi** hingga diukur di robot fisik).
+   - **Arena Editing:** Select `Tembok (1)`, `Hapus (2)`, `Start (3)`, or `Goal (4)` and click/drag on the canvas. Use `Ctrl+Z` or `Undo` to revert changes.
+   - **Grid & Presets:** Switch grid resolution (`1 / 2 / 4 cm`), start orientation (`0° / 90° / 180° / -90°`), C-space safety overlay, or load presets (`G1`, `G2`, `Maze`, `Clear`).
+   - **A\* Search Visualization:** Use the bottom dock to run `Mulai A*`, `Jeda/Lanjut`, `Langkah`, or `Reset`, and hover cells to inspect `Open/Closed` membership and `g(n), h(n), f(n)` scores.
+   - **Contextual Inspector:** Expand `Dimensi & Margin`, `Roda & Encoder`, or `Profil Gerak & A*` to edit robot geometry and motion limits, or click `Inspector` in the top bar to collapse the panel for maximum canvas area.
 3. **Trajectory (`Alt+3`):**
-   - Menampilkan 6 KPI utama, 6 grafik HiDPI interaktif (arahkan kursor untuk membaca nilai pada waktu `t`), tabel Kinematika (Lurus, Pivot Turn, Referensi Arc Turn, Encoder), tabel Segmen Trajectory, tabel Waypoint & Heading, serta unduhan ringkasan `.txt`.
+   - Displays six engineering KPIs, six synchronized HiDPI charts (hover any chart to read values at time `t`), differential-drive kinematics (straight motion, pivot turn, arc-turn reference, encoder resolution), segment breakdown, waypoint/heading table, and `.txt` export.
 4. **Simulation (`Alt+4`):**
-   - Klik `Play`, `Pause/Resume`, `Step` (`0.10 s` deterministik), atau `Reset` dengan pengaturan kecepatan `0.25×`–`4×`.
-   - Amati pergerakan bodi robot berorientasi, dua roda kiri/kanan, jejak hijau limau (*Simulated Trajectory*), deteksi tabrakan OBB dinding/batas arena, serta perbandingan *Planned vs Simulated* (deviasi posisi, Cross-Track RMSE, Final Error).
+   - Run `Play`, `Pause/Resume`, `Step` (`0.10 s` deterministic step), or `Reset` at `0.25×`–`4×` playback speed.
+   - Inspect live robot pose, wheel angular velocities (`ωL`, `ωR`), OBB wall/boundary collision detection, and planned-vs-simulated metrics (position deviation, Cross-Track RMSE, final goal error).
 5. **Hardware (`Alt+5`):**
-   - Pilih **MCU Family** (`Arduino AVR` atau `Espressif ESP32`), **Board Profile** (`Arduino Nano Classic ATmega328P`, `ESP32`, `ESP32-S2`, `ESP32-S3`, `ESP32-C3`, `ESP32-C6`), **FQBN/Bootloader**, dan komponen modular.
-   - Sesuaikan **Pin Mapping Editor** dan periksa **Compatibility Validator (11-Point)** (`PASS`, `WARNING`, atau `BLOCKED`) serta estimasi SRAM/Flash.
-   - Klik **Generate Firmware (.ino)** (otomatis diblokir jika status `BLOCKED`) untuk mengunduh firmware modular beserta instruksi kompilasi `arduino-cli`.
+   - Select MCU Family (`Arduino AVR` or `Espressif ESP32`), Board Profile, FQBN/Bootloader, and modular components.
+   - Configure pin assignments in the Pin Mapping editor and review the 11-point Compatibility Validator (`PASS`, `WARNING`, or `BLOCKED`) along with SRAM/Flash estimates.
+   - Export hardware configuration JSON or click `Generate Firmware (.ino)` (automatically disabled if validation is `BLOCKED`).
 6. **Monitor (`Alt+6`):**
-   - Hubungkan ke perangkat fisik via **Hubungkan Web Serial** (Chromium + HTTPS/localhost) atau uji protokol tanpa hardware via **Hubungkan Mock (Offline)**.
-   - Output motor selalu nonaktif secara default saat terhubung. Gunakan kontrol eksplisit `ARM`, `DISARM`, `E-STOP`, `GO`, dan `Clear Fault`.
-   - Gunakan **Manual Serial Log Fallback** untuk menempel baris `LOG,t,x,y,yaw,depan` atau `x,y` guna menampilkan overlay magenta pada kanvas dan menghitung Cross-Track Error.
+   - Connect via `Hubungkan Web Serial` (Chromium over HTTPS/`localhost`) or test Serial Protocol v1 offline via `Mock (Offline)`.
+   - Motor outputs remain disarmed by default on connection; use explicit `ARM`, `DISARM`, `E-STOP`, `GO`, and `Clear Fault` controls.
+   - Use **Manual Serial Log Fallback** to paste `LOG,t,x,y,yaw,depan` or `x,y` rows to overlay recorded paths on the arena canvas and compute Cross-Track Error.
 7. **Projects (`Alt+7`):**
-   - Simpan skenario ke **IndexedDB lokal** (`Simpan ke IndexedDB` / `Ctrl+S`), buat baru, duplikat, ubah nama, hapus (dengan dialog konfirmasi), ekspor/impor **JSON v1.0.0** (mendukung migrasi skema `0.9.x`), serta bandingkan metrik antarskenario tersimpan.
+   - Save scenarios locally in browser **IndexedDB** (`Simpan ke IndexedDB` or `Ctrl+S`), create new scenarios, duplicate, rename, delete (with confirmation dialog), export/import versioned JSON (`v1.0.0`, with automatic legacy `0.9.x` migration), and compare saved scenarios side by side.
 8. **Reports (`Alt+8`):**
-   - Pilih dari 15 bagian laporan teknik (atau gunakan preset `Semua` / `Ringkas`), periksa pratinjau langsung format A4 di panel kanan, lalu unduh **HTML Report**, **Cetak / Simpan PDF**, atau ekspor 4 dataset **CSV bermetadata**.
+   - Choose any combination of the 15 engineering report sections (or use `Semua` / `Ringkas` presets), inspect the live A4 preview, download standalone HTML, print/save to PDF, or export metadata-rich CSV datasets (Trajectory, Simulation, Telemetry, Hardware/Build).
 9. **Settings (`Alt+9`):**
-   - Atur preferensi fungsional (resolusi grid, default baud rate, visibilitas C-Space/Inspector/Bottom Utility Console), reset parameter robot ke baseline, dan lihat referensi pintasan keyboard.
+   - Configure functional preferences (arena grid resolution, default serial baud rate, C-space overlay, Inspector/Utility Console visibility), reset robot parameters to baseline defaults, and inspect browser Web Serial / IndexedDB availability.
 
 ---
 
 ## 3. Bottom Utility Console (`Ctrl+J`)
 
-Klik tombol **Console** di Top Command Bar (atau tekan `Ctrl+J`) untuk membuka panel diagnostik bawah yang memuat:
-- **Activity Log:** Riwayat aksi beserta waktu lokal.
-- **Hardware Validation:** Ringkasan langsung hasil validator 11-titik.
-- **Serial Mirror:** Pantauan cepat baris TX/RX dari Serial Monitor.
+Toggle the collapsible bottom utility panel from the top bar (`Console`) or with `Ctrl+J` to inspect:
+- **Activity log:** Timestamped session actions.
+- **Hardware validation:** Live mirror of the active compatibility check results.
+- **Serial mirror:** Live mirror of serial console TX/RX traffic.
 
 ---
 
-## 4. Catatan Integritas & Keselamatan
+## 4. Safety & Data Integrity Notes
 
-- **Parameter Provisional:** Dimensi robot (`12×14 cm`), roda (`r = 3.25 cm`, `L = 13 cm`), dan profil gerak default adalah parameter simulasi asumsi sampai diverifikasi pada robot fisik Kelas A.
-- **Klasifikasi Sumber Data:** Aplikasi memisahkan secara ketat data **PLANNED**, **SIMULATED**, **MOCK**, dan **PHYSICAL: NOT TESTED**.
-- **Keselamatan Fisik:** Aplikasi tidak pernah melakukan *flashing* firmware otomatis dan tidak pernah mengaktifkan motor secara otomatis saat port serial terhubung.
+- **Provisional Parameters:** Default chassis dimensions (`12 × 14 cm`), wheel parameters (`r = 3.25 cm`, `L = 13 cm`), pin assignments, and motion profiles are configurable simulation assumptions until calibrated on a physical robot.
+- **Data Provenance:** Exports and reports explicitly separate `PLANNED`, `SIMULATED`, `MOCK`, and `PHYSICAL: NOT TESTED` data sources.
+- **Hardware Safety:** The web application never flashes firmware automatically and never enables motor outputs upon opening a serial connection.

@@ -226,7 +226,7 @@ await test('6. GitHub Pages static deployment path compatibility (no root-absolu
   await fs.access(path.join(ROOT_DIR, 'DEPLOYMENT.md'));
 });
 
-console.log(`ALL ${results.length} PHASE 5 DATA, REPORT & DEPLOYMENT TESTS PASSED:`);
+console.log(`ALL ${results.length} PROJECT PERSISTENCE, REPORT & DEPLOYMENT TESTS PASSED:`);
 for (const r of results) {
   console.log(`  [PASS] ${r.name}`);
 }

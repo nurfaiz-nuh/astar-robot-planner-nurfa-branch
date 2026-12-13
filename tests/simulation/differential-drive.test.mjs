@@ -4,19 +4,19 @@ import {
   DEFAULT_HEADING,
   DEFAULT_START,
   getDefaultParams
-} from '../js/core/constants.js';
+} from '../../js/core/constants.js';
 import {
   computeBlockedGrid,
   computeSafetyRadius,
   createPresetWall,
   gridSizeForCell,
   snapPoint
-} from '../js/core/grid.js';
-import { findPath } from '../js/core/astar.js';
-import { analyzeTrajectory } from '../js/core/kinematics.js';
-import { generateTrajectory } from '../js/core/trajectory.js';
-import { forwardKinematics, integrateDifferentialDrive } from '../js/sim/differentialDrive.js';
-import { DifferentialDriveSimulator } from '../js/sim/simulationEngine.js';
+} from '../../js/core/grid.js';
+import { findPath } from '../../js/core/astar.js';
+import { analyzeTrajectory } from '../../js/core/kinematics.js';
+import { generateTrajectory } from '../../js/core/trajectory.js';
+import { forwardKinematics, integrateDifferentialDrive } from '../../js/sim/differentialDrive.js';
+import { DifferentialDriveSimulator } from '../../js/sim/simulationEngine.js';
 
 function approx(actual, expected, tol = 1e-3, label = '') {
   assert.ok(
@@ -148,7 +148,7 @@ test('5. Multi-waypoint Maze Panduan — deterministic & sub-mm tracking', () =>
   assert.equal(run1.state.x, run2.state.x, 'deterministic x');
   assert.equal(run1.state.y, run2.state.y, 'deterministic y');
   assert.equal(run1.state.t, run2.state.t, 'deterministic t');
-  approx(run1.comparison.plannedDistanceCm, 236.0, 1e-4, 'Phase 1 baseline len preserved');
+  approx(run1.comparison.plannedDistanceCm, 236.0, 1e-4, 'Reference baseline len preserved');
   approx(run1.comparison.simulatedDistanceCm, 236.0, 0.05, 'simulated distance matches');
   approx(run1.comparison.finalPositionErrorCm, 0, 0.05, 'final position error');
   approx(run1.comparison.maxCrossTrackErrorCm, 0, 0.05, 'max cross-track error');
@@ -277,7 +277,7 @@ test('10. Goal reached stops cleanly with zero velocities and no NaN/Infinity', 
   assert.equal(snap.comparison.finalPositionErrorCm, 0);
 });
 
-console.log(`ALL ${results.length} PHASE 3 SIMULATION TESTS PASSED:`);
+console.log(`ALL ${results.length} DIFFERENTIAL DRIVE SIMULATION TESTS PASSED:`);
 for (const r of results) {
   console.log(`  [PASS] ${r.name}`);
 }

@@ -23,9 +23,28 @@ import { generateMultiMcuFirmware } from '../../js/hardware/firmwareGenerator.js
 
 const execFileAsync = promisify(execFile);
 
-const ARDUINO_CLI =
-  process.env.ARDUINO_CLI ||
-  'C:\\Users\\Ananderra Faiz\\AppData\\Local\\Programs\\Arduino IDE\\resources\\app\\lib\\backend\\resources\\arduino-cli.exe';
+async function resolveArduinoCli() {
+  if (process.env.ARDUINO_CLI) return process.env.ARDUINO_CLI;
+  const winDefault = path.join(
+    os.homedir(),
+    'AppData',
+    'Local',
+    'Programs',
+    'Arduino IDE',
+    'resources',
+    'app',
+    'lib',
+    'backend',
+    'resources',
+    'arduino-cli.exe'
+  );
+  try {
+    await fs.access(winDefault);
+    return winDefault;
+  } catch {
+    return 'arduino-cli';
+  }
+}
 
 const TARGETS = [
   'arduino-nano-atmega328p',
@@ -62,6 +81,7 @@ function parseMemory(stdout) {
 }
 
 async function main() {
+  const arduinoCli = await resolveArduinoCli();
   const { planResult, params } = getBaselinePlan();
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'astar-fw-compile-'));
   const summary = [];
@@ -88,7 +108,7 @@ async function main() {
 
       try {
         const { stdout, stderr } = await execFileAsync(
-          ARDUINO_CLI,
+          arduinoCli,
           ['compile', '--fqbn', gen.fqbn, '--warnings', 'default', sketchDir],
           { maxBuffer: 10 * 1024 * 1024 }
         );

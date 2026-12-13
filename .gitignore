@@ -1,27 +1,27 @@
-﻿node_modules/
+﻿# Dependencies & build/test artifacts
+node_modules/
 .playwright/
+.playwright-cli/
 playwright-report/
 test-results/
 coverage/
 
+# Environment & OS files
 .env
 .env.*
 !.env.example
-
 *.log
 Thumbs.db
 .DS_Store
 
-# Local AI agent tools and skills
+# Local workspace tooling (kept local, excluded from public repo)
 .agent/
 .agents/
 .impeccable/
 .taste-skill/
-.playwright/
-node_modules/
 skills-lock.json
 
-# Internal development documentation
+# Internal local notes, drafts & baseline archive
 astar_planner.html
 TECHNICAL_AUDIT.md
 DESIGN_SYSTEM.md
