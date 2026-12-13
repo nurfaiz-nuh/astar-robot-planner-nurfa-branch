@@ -1,0 +1,137 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>A* Planner Arena Robot</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:0;background:#eef0f3;color:#1b1f27}
+#app{display:flex;flex-wrap:wrap;gap:16px;padding:16px;max-width:1180px;margin:auto}
+canvas{background:#fff;border:3px solid #1b1f27;max-width:100%;touch-action:none;cursor:crosshair}
+.p{flex:1;min-width:300px;display:flex;flex-direction:column;gap:10px}
+fieldset{border:1px solid #c5cad3;border-radius:4px;background:#fff;padding:8px 10px;margin:0}
+legend{font-weight:600}
+label{display:inline-flex;align-items:center;gap:4px;margin:3px 10px 3px 0}
+input[type=number]{width:62px}
+button{padding:6px 10px;border:1px solid #1d5c63;background:#1d5c63;color:#fff;border-radius:4px;cursor:pointer;margin:2px 2px 2px 0}
+button.s{background:#fff;color:#1d5c63}
+pre{background:#fff;border:1px solid #c5cad3;border-radius:4px;padding:8px;font-size:12px;max-height:280px;overflow:auto;margin:0}
+textarea{width:100%;height:48px;font-size:11px;box-sizing:border-box}
+#st{margin-top:6px;font-weight:600}
+</style></head><body><div id="app">
+<div><canvas id="c" width="610" height="610"></canvas><div id="st"></div></div>
+<div class="p">
+<fieldset><legend>Gambar di arena (klik / drag)</legend>
+<label><input type="radio" name="t" value="w" checked>Tembok</label><label><input type="radio" name="t" value="e">Hapus</label><label><input type="radio" name="t" value="s">Start</label><label><input type="radio" name="t" value="g">Goal</label><br>
+<button class="s" id="g1">Goal 1 (kiri atas)</button><button class="s" id="g2">Goal 2 (kanan atas)</button><button class="s" id="rs">Maze panduan</button><button class="s" id="cl">Kosongkan</button></fieldset>
+<fieldset><legend>Robot, peta, dan gerak</legend><div id="f"></div>
+<label>Resolusi grid<select id="cs"><option>1<option selected>2<option>4</select>cm</label>
+<label>Arah awal<select id="hd"><option value="0">Timur<option value="1">Utara<option value="2" selected>Barat<option value="3">Selatan</select></label>
+<label><input type="checkbox" id="sf" checked>Tampilkan zona aman</label></fieldset>
+<fieldset><legend>Hasil</legend><pre id="rp"></pre>
+<button id="d1">Unduh kode ESP32 (.ino)</button><button class="s" id="d2">Unduh laporan (.txt)</button></fieldset>
+<fieldset><legend>Validasi: tempel log Serial robot (baris LOG,t,x,y,yaw,depan)</legend><textarea id="lg"></textarea></fieldset>
+</div></div>
+<script>
+const A=122,$=i=>document.getElementById(i),cv=$('c'),cx=cv.getContext('2d'),P=i=>+$(i).value;
+const F=[['rw','Lebar robot (cm)',12],['rl','Panjang robot (cm)',14],['mg','Margin aman (cm)',1],['tp','Penalti belokan (sel)',3],['rr','Radius roda r (cm)',3.25],['LL','Jarak roda L (cm)',13],['ppr','Pulsa encoder/putaran',20],['vm','V maks (cm/s)',20],['ac','Percepatan (cm/s²)',40],['wm','Kecepatan belok (°/s)',90]];
+$('f').innerHTML=F.map(([i,l,v])=>`<label>${l}<input type="number" step="any" id="${i}" value="${v}"></label>`).join('');
+const SEG=[[0,90,32,90],[30,67,92,67],[30,35,30,67],[90,32,122,32]],DN=['Timur','Utara','Barat','Selatan'];
+let cell,N,wall,blk,st,gl,res,act=[],down=0;
+function init(pre){cell=P('cs');N=Math.ceil(A/cell);wall=new Uint8Array(N*N);
+ if(pre){st={x:108,y:15};gl={x:16,y:106};const t=cell/2;
+  for(const[x1,y1,x2,y2]of SEG)for(let j=0;j<N;j++)for(let i=0;i<N;i++){const X=(i+.5)*cell,Y=(j+.5)*cell;if(X>=x1-t&&X<x2+t&&Y>=y1-t&&Y<y2+t)wall[j*N+i]=1}}
+ plan()}
+const snap=p=>({x:(Math.floor(p.x/cell)+.5)*cell,y:(Math.floor(p.y/cell)+.5)*cell});
+function plan(){
+ st=snap(st);gl=snap(gl);const r=Math.hypot(P('rw'),P('rl'))/2+P('mg'),R=r/cell,K=Math.ceil(R)+1;blk=new Uint8Array(N*N);
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){const X=(i+.5)*cell,Y=(j+.5)*cell;if(Math.min(X,Y,A-X,A-Y)<r)blk[j*N+i]=1;
+  if(wall[j*N+i])for(let b=-K;b<=K;b++)for(let a=-K;a<=K;a++){const u=i+a,v=j+b;if(u>=0&&v>=0&&u<N&&v<N&&Math.hypot(a,b)<=R+.5)blk[v*N+u]=1}}
+ const sx=Math.floor(st.x/cell),sy=Math.floor(st.y/cell),gx=Math.floor(gl.x/cell),gy=Math.floor(gl.y/cell),h0=P('hd'),tp=P('tp');
+ res=null;let msg='';
+ if(blk[sy*N+sx]||blk[gy*N+gx])msg='Start/Goal berada di zona terlarang: perkecil robot/margin atau geser titiknya.';
+ else{const D=[[1,0],[0,1],[-1,0],[0,-1]],g=new Float64Array(N*N*4).fill(1e9),par=new Int32Array(N*N*4).fill(-1),H=[];
+  const push=(f,k)=>{H.push([f,k]);let i=H.length-1;while(i>0){const p=(i-1)>>1;if(H[p][0]<=H[i][0])break;[H[p],H[i]]=[H[i],H[p]];i=p}};
+  const pop=()=>{const t=H[0],l=H.pop();if(H.length){H[0]=l;let i=0;for(;;){let m=i,a=2*i+1,b=a+1;if(a<H.length&&H[a][0]<H[m][0])m=a;if(b<H.length&&H[b][0]<H[m][0])m=b;if(m==i)break;[H[m],H[i]]=[H[i],H[m]];i=m}}return t};
+  const hf=(x,y)=>Math.abs(x-gx)+Math.abs(y-gy),k0=(sy*N+sx)*4+h0;g[k0]=0;push(hf(sx,sy),k0);let end=-1;
+  while(H.length){const k=pop()[1],d=k&3,c=k>>2,x=c%N,y=(c/N)|0;if(x==gx&&y==gy){end=k;break}
+   for(let nd=0;nd<4;nd++){const dd=(nd-d+4)%4,nx=x+D[nd][0],ny=y+D[nd][1];if(nx<0||ny<0||nx>=N||ny>=N||blk[ny*N+nx])continue;
+    const nk=(ny*N+nx)*4+nd,nc=g[k]+1+(dd?tp*(dd==2?2:1):0);if(nc<g[nk]){g[nk]=nc;par[nk]=k;push(nc+hf(nx,ny),nk)}}}
+  if(end<0)msg='Tidak ada jalur: buka dinding atau perkecil robot.';
+  else{const cs=[];for(let k=end;k>=0;k=par[k]){const c=k>>2;cs.push([c%N,(c/N)|0,k&3])}cs.reverse();
+   const M=c=>[(c[0]+.5)*cell,(c[1]+.5)*cell],wp=[M(cs[0])],hd=[h0];
+   for(let i=1;i<cs.length;i++)if(i==cs.length-1||cs[i][2]!=cs[i+1][2]){wp.push(M(cs[i]));hd.push(cs[i][2])}
+   const tt=(d,v,a)=>d>=v*v/a?d/v+v/a:2*Math.sqrt(d/a),v=P('vm'),a=P('ac'),w=P('wm');let len=0,time=0,turns=0;const seg=[],ang=[];
+   for(let i=0;i<wp.length-1;i++){const d=Math.hypot(wp[i+1][0]-wp[i][0],wp[i+1][1]-wp[i][1]),an=[0,90,180,-90][(hd[i+1]-hd[i]+4)%4];
+    seg.push(d);ang.push(an);len+=d;if(an&&i>0)turns++;time+=tt(d,v,a)+Math.abs(an)/w+(an?.3:0)}
+   res={cs,wp,hd,seg,ang,len,turns,time,r}}}
+ $('st').textContent=msg||('Jalur ditemukan: '+res.len.toFixed(0)+' cm, '+res.turns+' belokan');$('rp').textContent=report();draw()}
+function report(){if(!res)return'Belum ada jalur.';const r=res,v=P('vm'),L=P('LL'),R=P('rr'),w=P('wm')*Math.PI/180,o=[];
+ o.push('LAPORAN PATH PLANNING (A*)','Arena 122x122 cm | grid '+cell+' cm ('+N+'x'+N+') | origin (0,0) kiri bawah',
+ 'Robot '+P('rw')+'x'+P('rl')+' cm, margin '+P('mg')+' cm -> radius aman '+r.r.toFixed(1)+' cm',
+ 'Start ('+st.x+','+st.y+') arah '+DN[P('hd')]+' | Goal ('+gl.x+','+gl.y+')','Penalti belokan: '+P('tp'),'',
+ 'Panjang jalur   : '+r.len.toFixed(1)+' cm ('+(r.cs.length-1)+' sel)','Jumlah belokan  : '+r.turns+(r.ang[0]?' (+ putar awal '+r.ang[0]+' deg)':''),
+ 'Estimasi waktu  : '+r.time.toFixed(1)+' s (Vmax '+v+' cm/s, a '+P('ac')+' cm/s2, w '+P('wm')+' deg/s)',
+ 'Kinematika      : w roda lurus = '+(v/R).toFixed(2)+' rad/s; belok: wR=[v+(L/2)w]/r='+((v+L/2*w)/R).toFixed(2)+', wL='+((v-L/2*w)/R).toFixed(2)+' rad/s','','Waypoint:');
+ r.wp.forEach((p,i)=>o.push((i?i+'. ':'S. ')+'('+p[0].toFixed(0)+','+p[1].toFixed(0)+') '+DN[r.hd[i]]+(i?' | segmen '+r.seg[i-1].toFixed(0)+' cm':'')));return o.join('\n')}
+function draw(){cx.clearRect(0,0,610,610);const s=610/A,c=cell*s,Y=y=>(A-y)*s;
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){const k=j*N+i;if(wall[k]||(blk[k]&&$('sf').checked)){cx.fillStyle=wall[k]?'#1b1f27':'rgba(214,69,65,.14)';cx.fillRect(i*c,(A-(j+1)*cell)*s,c+.5,c+.5)}}
+ const line=(pts,col,wd)=>{if(pts.length<2)return;cx.beginPath();pts.forEach((p,i)=>i?cx.lineTo(p[0]*s,Y(p[1])):cx.moveTo(p[0]*s,Y(p[1])));cx.strokeStyle=col;cx.lineWidth=wd;cx.stroke()};
+ if(res){line(res.wp,'#1d5c63',3);cx.fillStyle='#e08a1e';res.wp.forEach(p=>{cx.beginPath();cx.arc(p[0]*s,Y(p[1]),4,0,7);cx.fill()})}
+ line(act,'#b0307a',2);cx.setLineDash([4,3]);cx.strokeStyle='#2e8b57';cx.lineWidth=1.5;cx.beginPath();cx.arc(st.x*s,Y(st.y),Math.hypot(P('rw'),P('rl'))/2*s,0,7);cx.stroke();cx.setLineDash([]);
+ cx.fillStyle='#2e8b57';cx.beginPath();cx.arc(st.x*s,Y(st.y),6,0,7);cx.fill();cx.fillStyle='#d64541';cx.font='bold 20px sans-serif';cx.fillText('⚑',gl.x*s-6,Y(gl.y)+7)}
+const pos=e=>{const b=cv.getBoundingClientRect(),k=A/b.width;return{x:(e.clientX-b.left)*k,y:A-(e.clientY-b.top)*k}};
+function paint(e){const p=pos(e),i=Math.floor(p.x/cell),j=Math.floor(p.y/cell);if(i<0||j<0||i>=N||j>=N)return;const t=document.querySelector('[name=t]:checked').value;
+ if(t=='s')st=p;else if(t=='g')gl=p;else wall[j*N+i]=t=='w'?1:0;plan()}
+cv.onpointerdown=e=>{down=1;paint(e)};cv.onpointermove=e=>{if(down&&'we'.includes(document.querySelector('[name=t]:checked').value))paint(e)};onpointerup=()=>down=0;
+$('g1').onclick=()=>{gl={x:16,y:106};plan()};$('g2').onclick=()=>{gl={x:106,y:106};plan()};$('rs').onclick=()=>init(1);$('cl').onclick=()=>{wall.fill(0);plan()};
+$('cs').onchange=()=>init(1);document.querySelectorAll('input[type=number],#hd,#sf').forEach(e=>e.onchange=plan);
+$('lg').oninput=()=>{act=$('lg').value.split('\n').map(l=>{const p=l.split(',');return l.startsWith('LOG')?[+p[2],+p[3]]:[+p[0],+p[1]]}).filter(p=>isFinite(p[0])&&isFinite(p[1]));draw()};
+const dl=(n,t)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t]));a.download=n;a.click()};
+$('d2').onclick=()=>dl('laporan_astar.txt',report());
+$('d1').onclick=()=>{if(!res)return alert('Belum ada jalur.');dl('robot_astar.ino',ino())};
+function ino(){const rows=[];for(let j=N-1;j>=0;j--){let s='';for(let i=0;i<N;i++)s+=wall[j*N+i];rows.push('"'+s+'"')}
+ const wp=res.wp.slice(1).map(p=>`{${p[0].toFixed(1)},${p[1].toFixed(1)}}`).join(',');
+return `// A* Planner -> ESP32 (Arduino core 3.x). Cek ulang PIN dan parameter sebelum upload.
+#include <Wire.h>
+#define CELL_CM ${cell}
+#define MW ${N}
+#define MH ${N}
+// Peta dinding mentah: baris pertama = Y terbesar (atas), 1 = dinding
+const char* MAP_ROWS[MH]={${rows.join(',')}};
+const int NWP=${res.wp.length-1};
+const float WP[NWP][2]={${wp}}; // titik tujuan (cm), (0,0)=kiri bawah
+const float START_X=${res.wp[0][0]},START_Y=${res.wp[0][1]},START_YAW=${P('hd')*90}; // 0=timur, 90=utara
+// Parameter robot (ukur ulang). L=${P('LL')} cm dipakai di laporan kinematika
+const float WHEEL_R=${P('rr')},CM_PER_TICK=2*PI*WHEEL_R/${P('ppr')},SENSOR_OFFSET=5,STOP_CM=8;
+const int MIN_PWM=90,MAX_PWM=200,TURN_PWM=160,MIN_TURN=90;
+const float KP_H=3,KP_T=2.5,RAMP=15;
+// Pin. ECHO wajib lewat pembagi tegangan 5V->3.3V. Servo: 90=depan, 180=kiri
+const int ML_PWM=25,ML_A=26,ML_B=27,MR_PWM=33,MR_A=32,MR_B=13,ENC_L=34,ENC_R=35,TRIG=4,ECHO=18,SERVO=19;
+volatile long cntL=0,cntR=0;
+void IRAM_ATTR isrL(){cntL++;}
+void IRAM_ATTR isrR(){cntR++;}
+float yaw=START_YAW,gbias=0,px=START_X,py=START_Y;unsigned long tp;
+float wrap(float a){while(a>180)a-=360;while(a<-180)a+=360;return a;}
+float gz(){Wire.beginTransmission(0x68);Wire.write(0x47);Wire.endTransmission(false);Wire.requestFrom(0x68,2);int16_t r=(Wire.read()<<8)|Wire.read();return r/131.0;}
+void updateYaw(){unsigned long n=micros();yaw+=(gz()-gbias)*(n-tp)*1e-6;tp=n;}
+void motor(int pwm,int a,int b,int v){v=constrain(v,-255,255);digitalWrite(a,v>0);digitalWrite(b,v<0);ledcWrite(pwm,abs(v));}
+void drive(int l,int r){motor(ML_PWM,ML_A,ML_B,l);motor(MR_PWM,MR_A,MR_B,r);}
+float us(){digitalWrite(TRIG,LOW);delayMicroseconds(2);digitalWrite(TRIG,HIGH);delayMicroseconds(10);digitalWrite(TRIG,LOW);long d=pulseIn(ECHO,HIGH,12000);return d?d*0.0343/2:999;}
+void servoDeg(int d){ledcWrite(SERVO,(500+d*2000/180)*16383L/20000);}
+float expectedDist(float x,float y,float deg){float a=deg*DEG_TO_RAD;for(float d=0;d<200;d+=1){int i=floor((x+d*cos(a))/CELL_CM),j=floor((y+d*sin(a))/CELL_CM);if(i<0||j<0||i>=MW||j>=MH||MAP_ROWS[MH-1-j][i]=='1')return d;}return 200;}
+void turnTo(float tg){unsigned long t0=millis();while(millis()-t0<4000){updateYaw();float e=wrap(tg-yaw);if(fabs(e)<1.5)break;int p=constrain(KP_T*e,-TURN_PWM,TURN_PWM);if(abs(p)<MIN_TURN)p=p>0?MIN_TURN:-MIN_TURN;drive(-p,p);}drive(0,0);delay(150);}
+void goTo(float tx,float ty){float dx=tx-px,dy=ty-py,dist=hypot(dx,dy),tg=atan2(dy,dx)*RAD_TO_DEG,tr=0;turnTo(tg);
+ long sl=cntL,sr=cntR;unsigned long lg=0;
+ while(tr<dist){updateYaw();float f=us();if(f<STOP_CM){drive(0,0);Serial.println("OBSTACLE");while(1);}
+  tr=((cntL-sl)+(cntR-sr))*0.5*CM_PER_TICK;float rem=dist-tr,pf=min(1.0f,min(0.25f+tr/RAMP,0.25f+rem/RAMP));
+  int b=MIN_PWM+(MAX_PWM-MIN_PWM)*pf,c=KP_H*wrap(tg-yaw);drive(b-c,b+c);
+  if(millis()-lg>100){lg=millis();Serial.printf("LOG,%lu,%.1f,%.1f,%.1f,%.0f\\n",lg,px+tr*cos(tg*DEG_TO_RAD),py+tr*sin(tg*DEG_TO_RAD),yaw,f);}}
+ drive(0,0);px=tx;py=ty;delay(200);}
+void validate(){for(int a=-90;a<=90;a+=90){servoDeg(90+a);delay(350);Serial.printf("VAL,%d,%.0f,%.0f\\n",a,expectedDist(px,py,yaw+a)-SENSOR_OFFSET,us());}servoDeg(90);delay(300);}
+void setup(){Serial.begin(115200);int o[]={ML_A,ML_B,MR_A,MR_B,TRIG};for(int p:o)pinMode(p,OUTPUT);pinMode(ECHO,INPUT);pinMode(ENC_L,INPUT);pinMode(ENC_R,INPUT);
+ ledcAttach(ML_PWM,20000,8);ledcAttach(MR_PWM,20000,8);ledcAttach(SERVO,50,14);servoDeg(90);
+ Wire.begin();Wire.beginTransmission(0x68);Wire.write(0x6B);Wire.write(0);Wire.endTransmission();
+ delay(3000);float s=0;for(int i=0;i<500;i++){s+=gz();delay(2);}gbias=s/500; // robot harus diam saat kalibrasi
+ tp=micros();attachInterrupt(ENC_L,isrL,RISING);attachInterrupt(ENC_R,isrR,RISING);
+ for(int i=0;i<NWP;i++){goTo(WP[i][0],WP[i][1]);validate();}
+ drive(0,0);Serial.println("GOAL");}
+void loop(){}
+`}
+init(1);
+</script></body></html>

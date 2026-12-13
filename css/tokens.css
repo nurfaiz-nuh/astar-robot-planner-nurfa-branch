@@ -1,0 +1,103 @@
+:root {
+  color-scheme: dark;
+
+  /* Taste Skill "charcoal-room-sage" — Warm Carbon & Precision Sage */
+  --bg-canvas: #141514;
+  --bg-sidebar: #181918;
+  --bg-surface: #1e201e;
+  --bg-elevated: #262826;
+  --bg-hover: #2f322f;
+  --bg-inset: #161816;
+
+  /* Architectural Hairlines (Restrained — 90-95% Neutral Interface) */
+  --border-subtle: rgba(241, 241, 239, 0.08);
+  --border-default: rgba(241, 241, 239, 0.13);
+  --border-strong: rgba(241, 241, 239, 0.22);
+  --border-focus: #8fa68e;
+
+  /* Warm Alabaster Ink Hierarchy (WCAG AA/AAA verified on #141514, #1e201e, #262826 & #2f322f) */
+  --text-primary: #f1f1ef;
+  --text-secondary: #b4b6b0;
+  --text-muted: #9b9e98;
+
+  /* Single Restrained Accent (< 3% of screen — Precision Sage) */
+  --accent-primary: #8fa68e;
+  --accent-primary-hover: #a2b9a1;
+  --accent-primary-soft: rgba(143, 166, 142, 0.13);
+  --accent-primary-border: rgba(143, 166, 142, 0.36);
+  --accent-primary-text: #141514;
+
+  /* Muted Scientific Instrument Status Tones (Never loud neon pills) */
+  --state-success: #4ec47d;
+  --state-success-soft: rgba(78, 196, 125, 0.11);
+  --state-success-border: rgba(78, 196, 125, 0.32);
+  --state-success-ink: #a6e3bd;
+
+  --state-warning: #e5a93c;
+  --state-warning-soft: rgba(229, 169, 60, 0.11);
+  --state-warning-border: rgba(229, 169, 60, 0.34);
+  --state-warning-ink: #f2d499;
+
+  --state-danger: #e05a5a;
+  --state-danger-soft: rgba(224, 90, 90, 0.12);
+  --state-danger-border: rgba(224, 90, 90, 0.38);
+  --state-danger-ink: #f5b4b4;
+
+  --state-info: #62b8cc;
+  --state-info-soft: rgba(98, 184, 204, 0.11);
+
+  /* Domain Robotics Canvas & Chart Semantic Layers */
+  --layer-planned: #56c4d8;
+  --layer-sim: #a8db59;
+  --layer-waypoint: #e5a93c;
+  --layer-start: #4ec47d;
+  --layer-goal: #e05a5a;
+  --layer-actual: #d682e8;
+  --layer-open: #62b8cc;
+  --layer-closed: #8e948e;
+  --layer-wall: #5c615d;
+
+  /* Typography — Taste Skill "manrope" Pairing (Sentence case, nothing under 13px) */
+  --font-sans: 'Manrope', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
+
+  /* Type Scale */
+  --text-xs: 0.8125rem;    /* 13px — absolute floor for readable labels & metadata */
+  --text-sm: 0.875rem;     /* 14px — standard workbench controls, nav, tables */
+  --text-base: 0.9375rem;  /* 15px — body descriptions & primary inputs */
+  --text-md: 1.0625rem;    /* 17px — section & panel titles */
+  --text-lg: 1.5rem;       /* 24px — workspace page heading */
+  --text-kpi: 1.625rem;    /* 26px — primary numeric metrics */
+
+  /* Shell Geometry (Canvas-First Proportions) */
+  --sidebar-width: 204px;
+  --sidebar-collapsed-width: 58px;
+  --topbar-height: 48px;
+  --inspector-width: 308px;
+  --utility-height: 204px;
+
+  /* Sharp Industrial Radii (data-radius="sharp") */
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+
+  /* 4px / 8px Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-8: 40px;
+
+  /* Taste Skill Motion Tokens (cubic-bezier(.2,.8,.2,1), no overshoot) */
+  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-in: 150ms;
+  --m-out: 120ms;
+  --m-press: 90ms;
+  --m-panel: 200ms;
+
+  /* Soft Offset Shadow (Floating overlays only) */
+  --shadow-overlay: 0 14px 36px rgba(0, 0, 0, 0.48);
+}

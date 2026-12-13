@@ -1,0 +1,305 @@
+/**
+ * Centralized Modular Hardware Component Registry (Phase 4).
+ * Covers Motors, Motor Drivers, Encoders, IMUs, Distance Sensors, and Communication.
+ * Never claims a specific driver/sensor is implemented unless driverStatus === 'implemented'.
+ * Extensible via registerComponent() without modifying Robotics Core.
+ */
+
+export const COMPONENT_CATEGORIES = [
+  { id: 'motor', label: 'Motors' },
+  { id: 'motor_driver', label: 'Motor Drivers' },
+  { id: 'encoder', label: 'Encoders' },
+  { id: 'imu', label: 'IMUs' },
+  { id: 'distance_sensor', label: 'Distance Sensors' },
+  { id: 'communication', label: 'Communication' }
+];
+
+const BUILTIN_COMPONENTS = [
+  // === MOTORS ===
+  {
+    id: 'motor-dc-generic',
+    name: 'Generic Brushed DC Geared Motor (Pair)',
+    category: 'motor',
+    manufacturerModel: 'Generic (Model belum diverifikasi)',
+    interface: 'H-Bridge PWM',
+    supportedFamilies: ['avr', 'esp32', 'stm32', 'rp2040'],
+    voltage: { minV: 3.0, maxV: 12.0, logicV: null, note: 'Disuplai melalui baterai & motor driver, BUKAN dari pin 5V/3.3V MCU.' },
+    pinRequirements: [],
+    peripheralRequirements: [],
+    libraries: [],
+    configSchema: { minPwm: 90, maxPwm: 220 },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_generic'
+  },
+  {
+    id: 'motor-servo-extension',
+    name: 'Hobby Servo Motor (Extension)',
+    category: 'motor',
+    manufacturerModel: 'Generic PWM Servo',
+    interface: '50 Hz PWM',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: { minV: 4.8, maxV: 6.0, logicV: 5.0, note: 'Pada AVR, Servo.h memakai Timer1 dan menonaktifkan PWM D9/D10.' },
+    pinRequirements: [{ role: 'servoSignal', label: 'Servo Signal', capability: 'pwm' }],
+    peripheralRequirements: ['timer_servo'],
+    libraries: [{ name: 'Servo (AVR) / ESP32Servo', required: true }],
+    configSchema: { centerDeg: 90 },
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'extension_only'
+  },
+  {
+    id: 'motor-stepper-extension',
+    name: 'Stepper Motor (STEP/DIR Extension)',
+    category: 'motor',
+    manufacturerModel: 'Generic STEP/DIR',
+    interface: 'STEP/DIR GPIO',
+    supportedFamilies: ['avr', 'esp32', 'stm32', 'rp2040'],
+    voltage: { minV: 8.0, maxV: 24.0, logicV: 3.3, note: 'Membutuhkan stepper driver eksternal.' },
+    pinRequirements: [],
+    peripheralRequirements: [],
+    libraries: [],
+    configSchema: {},
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
+  },
+  {
+    id: 'motor-bldc-extension',
+    name: 'BLDC Motor (ESC Extension Interface)',
+    category: 'motor',
+    manufacturerModel: 'Generic BLDC + ESC',
+    interface: 'ESC PWM / DShot',
+    supportedFamilies: ['esp32', 'stm32', 'rp2040'],
+    voltage: { minV: 7.4, maxV: 24.0, logicV: 3.3, note: 'Interface ekstensi masa depan.' },
+    pinRequirements: [],
+    peripheralRequirements: [],
+    libraries: [],
+    configSchema: {},
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
+  },
+
+  // === MOTOR DRIVERS ===
+  {
+    id: 'driver-generic-pwm-dir',
+    name: 'Generic 3-Pin H-Bridge (PWM + IN1 + IN2 per Motor)',
+    category: 'motor_driver',
+    manufacturerModel: 'Generic (mis. kelas L298N / TB6612FNG — verifikasi hardware)',
+    interface: '2× PWM + 4× Digital Output',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: { minV: 3.3, maxV: 5.0, logicV: 5.0, tolerant3v3: true, note: 'Verifikasi level logika input driver dan pin STBY jika ada.' },
+    pinRequirements: [
+      { role: 'motorLeftPwm', label: 'Motor Kiri PWM (ENA)', capability: 'pwm' },
+      { role: 'motorLeftIn1', label: 'Motor Kiri IN1', capability: 'digital_out' },
+      { role: 'motorLeftIn2', label: 'Motor Kiri IN2', capability: 'digital_out' },
+      { role: 'motorRightPwm', label: 'Motor Kanan PWM (ENB)', capability: 'pwm' },
+      { role: 'motorRightIn1', label: 'Motor Kanan IN3', capability: 'digital_out' },
+      { role: 'motorRightIn2', label: 'Motor Kanan IN4', capability: 'digital_out' }
+    ],
+    peripheralRequirements: ['pwm:2'],
+    libraries: [],
+    configSchema: { pwmFreqHz: 20000, invertLeft: false, invertRight: false },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_generic'
+  },
+  {
+    id: 'driver-generic-in1-in2',
+    name: 'Generic 2-Pin Dual-PWM Bridge (IN1/IN2 per Motor)',
+    category: 'motor_driver',
+    manufacturerModel: 'Generic (mis. kelas MX1508 / DRV8833 — verifikasi hardware)',
+    interface: '4× PWM Output',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: { minV: 3.3, maxV: 5.0, logicV: 3.3, tolerant5v: true, note: 'Membutuhkan 4 pin PWM hardware (2 per motor).' },
+    pinRequirements: [
+      { role: 'motorLeftIn1', label: 'Motor Kiri IN1 (PWM)', capability: 'pwm' },
+      { role: 'motorLeftIn2', label: 'Motor Kiri IN2 (PWM)', capability: 'pwm' },
+      { role: 'motorRightIn1', label: 'Motor Kanan IN1 (PWM)', capability: 'pwm' },
+      { role: 'motorRightIn2', label: 'Motor Kanan IN2 (PWM)', capability: 'pwm' }
+    ],
+    peripheralRequirements: ['pwm:4'],
+    libraries: [],
+    configSchema: { pwmFreqHz: 20000, invertLeft: false, invertRight: false },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_generic'
+  },
+
+  // === ENCODERS ===
+  {
+    id: 'encoder-photoelectric-single',
+    name: 'Photoelectric / Incremental Encoder (1-Ch per Wheel)',
+    category: 'encoder',
+    manufacturerModel: 'Generic Photoelectric Slot Disc (PPR perlu verifikasi)',
+    interface: '2× External Interrupt Input',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: { minV: 3.3, maxV: 5.0, logicV: 5.0, tolerant3v3: true, note: 'Pada ESP32 3.3V, pastikan output encoder tidak melebihi 3.3V (gunakan level shifter jika modul 5V).' },
+    pinRequirements: [
+      { role: 'encLeft', label: 'Encoder Kiri (INT)', capability: 'interrupt' },
+      { role: 'encRight', label: 'Encoder Kanan (INT)', capability: 'interrupt' }
+    ],
+    peripheralRequirements: ['interrupt:2'],
+    libraries: [],
+    configSchema: { edgeMode: 'RISING' },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_generic'
+  },
+
+  // === IMUs ===
+  {
+    id: 'imu-mpu6050',
+    name: 'MPU6050 6-Axis IMU (I2C Gyro Z)',
+    category: 'imu',
+    manufacturerModel: 'InvenSense MPU-6050 (breakout e.g. GY-521)',
+    interface: 'I2C (0x68 / 0x69)',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: {
+      minV: 3.3,
+      maxV: 3.3,
+      logicV: 3.3,
+      requiresLevelShiftOn5V: true,
+      note: 'Chip MPU6050 bekerja pada 3.3V. Pada Arduino Nano 5V, pastikan modul breakout (mis. GY-521) memiliki regulator 3.3V dan level shifter / pull-up I2C aman.'
+    },
+    pinRequirements: [
+      { role: 'imuSda', label: 'IMU I2C SDA', capability: 'i2c_sda' },
+      { role: 'imuScl', label: 'IMU I2C SCL', capability: 'i2c_scl' }
+    ],
+    peripheralRequirements: ['i2c:1'],
+    libraries: [{ name: 'Wire (Built-in)', required: true }],
+    configSchema: { i2cAddr: '0x68', gyroScaleLsb: 131.0, calibSamples: 300 },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_driver'
+  },
+  {
+    id: 'imu-bno055-extension',
+    name: 'BNO055 9-DOF IMU (Extension)',
+    category: 'imu',
+    manufacturerModel: 'Bosch BNO055',
+    interface: 'I2C',
+    supportedFamilies: ['esp32', 'stm32', 'rp2040'],
+    voltage: { minV: 3.3, maxV: 5.0, logicV: 3.3 },
+    pinRequirements: [],
+    peripheralRequirements: ['i2c:1'],
+    libraries: [{ name: 'Adafruit BNO055', required: true }],
+    configSchema: {},
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
+  },
+
+  // === DISTANCE SENSORS ===
+  {
+    id: 'distance-ultrasonic-trig-echo',
+    name: 'Generic Ultrasonic Sensor (TRIG/ECHO)',
+    category: 'distance_sensor',
+    manufacturerModel: 'Generic TRIG/ECHO (mis. HC-SR04 — verifikasi model)',
+    interface: '1× Digital Output (TRIG) + 1× Digital Input (ECHO)',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: {
+      minV: 5.0,
+      maxV: 5.0,
+      logicV: 5.0,
+      requiresLevelShiftOn3V3: true,
+      note: 'Sensor 5V mengeluarkan sinyal 5V pada pin ECHO. Pada keluarga ESP32 (3.3V), WAJIB pembagi tegangan / level shifter 5V→3.3V pada ECHO.'
+    },
+    pinRequirements: [
+      { role: 'usTrig', label: 'Ultrasonic TRIG', capability: 'digital_out' },
+      { role: 'usEcho', label: 'Ultrasonic ECHO', capability: 'digital_in' }
+    ],
+    peripheralRequirements: [],
+    libraries: [],
+    configSchema: { stopDistanceCm: 10, samplePeriodMs: 60, timeoutUs: 12000 },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_generic'
+  },
+  {
+    id: 'distance-vl53l0x-extension',
+    name: 'VL53L0X ToF Laser Sensor (Extension)',
+    category: 'distance_sensor',
+    manufacturerModel: 'STMicroelectronics VL53L0X',
+    interface: 'I2C',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: { minV: 2.8, maxV: 3.3, logicV: 3.3 },
+    pinRequirements: [],
+    peripheralRequirements: ['i2c:1'],
+    libraries: [{ name: 'VL53L0X', required: true }],
+    configSchema: {},
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
+  },
+
+  // === COMMUNICATION ===
+  {
+    id: 'comm-uart-serial',
+    name: 'UART / USB Serial (Protocol v1)',
+    category: 'communication',
+    manufacturerModel: 'Built-in Hardware UART',
+    interface: 'UART / Web Serial API',
+    supportedFamilies: ['avr', 'esp32', 'stm32', 'rp2040'],
+    voltage: { minV: 3.3, maxV: 5.0, logicV: null, note: 'Menggunakan port USB Serial bawaan board (115200 baud).' },
+    pinRequirements: [],
+    peripheralRequirements: ['uart:1'],
+    libraries: [],
+    configSchema: { baudRate: 115200, protocolVersion: '1.0' },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_driver'
+  },
+  {
+    id: 'comm-wifi-esp32',
+    name: 'Wi-Fi Telemetry (ESP32 Family Extension)',
+    category: 'communication',
+    manufacturerModel: 'On-chip Espressif Wi-Fi',
+    interface: 'IEEE 802.11 b/g/n',
+    supportedFamilies: ['esp32'],
+    voltage: { minV: 3.3, maxV: 3.3, logicV: 3.3 },
+    pinRequirements: [],
+    peripheralRequirements: ['wifi'],
+    libraries: [{ name: 'WiFi (ESP32 Built-in)', required: true }],
+    configSchema: {},
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
+  },
+  {
+    id: 'comm-ble-esp32',
+    name: 'Bluetooth LE (BLE Extension)',
+    category: 'communication',
+    manufacturerModel: 'On-chip BLE',
+    interface: 'BLE GATT',
+    supportedFamilies: ['esp32'],
+    voltage: { minV: 3.3, maxV: 3.3, logicV: 3.3 },
+    pinRequirements: [],
+    peripheralRequirements: ['ble'],
+    libraries: [{ name: 'BLE (ESP32 Built-in)', required: true }],
+    configSchema: {},
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
+  },
+  {
+    id: 'comm-mqtt-extension',
+    name: 'MQTT Client (Extension)',
+    category: 'communication',
+    manufacturerModel: 'PubSubClient / Wi-Fi',
+    interface: 'TCP/IP over Wi-Fi',
+    supportedFamilies: ['esp32'],
+    voltage: { minV: 3.3, maxV: 3.3, logicV: 3.3 },
+    pinRequirements: [],
+    peripheralRequirements: ['wifi'],
+    libraries: [{ name: 'PubSubClient', required: true }],
+    configSchema: {},
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
+  }
+];
+
+const customComponents = new Map();
+
+export function registerComponent(component) {
+  if (!component || !component.id || !component.category) {
+    throw new Error('Component requires unique id and category.');
+  }
+  customComponents.set(component.id, component);
+}
+
+export function listComponents(category = null) {
+  const all = [...BUILTIN_COMPONENTS, ...customComponents.values()];
+  return category ? all.filter((c) => c.category === category) : all;
+}
+
+export function getComponentById(id) {
+  return BUILTIN_COMPONENTS.find((c) => c.id === id) || customComponents.get(id) || null;
+}
