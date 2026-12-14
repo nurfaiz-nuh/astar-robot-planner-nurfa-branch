@@ -54,8 +54,8 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
     this.clientId = null;
     this.topics = buildMqttTopics(this.robotId);
 
-    // Seed sequence above zero using current Unix seconds so browser reloads stay monotonic
-    this.seq = Math.max(0, Math.floor(Date.now() / 1000) - 1700000000);
+    // Seed sequence at 100ms resolution (fits 32-bit signed long on ESP32) so rapid reloads stay monotonic
+    this.seq = Math.max(0, Math.floor(Date.now() / 100) - 17000000000);
     this.pendingAcks = new Map(); // cmdId -> { sentAt, cmd, resolve }
     this.lastLatencyMs = null;
     this.lastMessageAt = null;
@@ -173,6 +173,7 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
         this.connected = true;
         this.mode = TRANSPORT_MODES.MQTT_WIRELESS;
         this.authState = 'authenticated';
+        this.seq = Math.max(this.seq, Math.floor(Date.now() / 100) - 17000000000);
         this.reconnectState = { attempts: 0, active: false, nextDelayMs: 0 };
         this.#clearReconnectTimer();
 

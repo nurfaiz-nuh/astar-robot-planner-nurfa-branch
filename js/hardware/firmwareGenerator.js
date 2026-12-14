@@ -67,7 +67,7 @@ namespace hal {
   inline void initPwmPin(uint8_t pin, uint32_t) { pinMode(pin, OUTPUT); analogWrite(pin, 0); }
   inline void writePwm(uint8_t pin, uint8_t d) { analogWrite(pin, d); }
   inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
-  inline void initDigitalIn(uint8_t pin) { pinMode(pin, INPUT); }
+  inline void initDigitalIn(uint8_t pin) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); }
   inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
   inline void initI2C(int8_t, int8_t) { Wire.begin(); }
   inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT_PULLUP); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
@@ -82,7 +82,7 @@ namespace hal {
   inline void initPwmPin(uint8_t pin, uint32_t freqHz) { ledcAttach(pin, freqHz, 8); ledcWrite(pin, 0); }
   inline void writePwm(uint8_t pin, uint8_t d) { ledcWrite(pin, d); }
   inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
-  inline void initDigitalIn(uint8_t pin) { pinMode(pin, INPUT); }
+  inline void initDigitalIn(uint8_t pin) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); }
   inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
   inline void initI2C(int8_t sda, int8_t scl) { Wire.begin(sda, scl); }
   inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
@@ -504,7 +504,7 @@ namespace hal {
   inline void initPwmPin(uint8_t pin, uint32_t freqHz) { ledcAttach(pin, freqHz, 8); ledcWrite(pin, 0); }
   inline void writePwm(uint8_t pin, uint8_t d) { ledcWrite(pin, d); }
   inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
-  inline void initDigitalIn(uint8_t pin) { pinMode(pin, INPUT); }
+  inline void initDigitalIn(uint8_t pin) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); }
   inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
   inline void initI2C(int8_t sda, int8_t scl) { Wire.begin(sda, scl); }
   inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
@@ -555,6 +555,7 @@ void setMotors(int16_t lCmd, int16_t rCmd) {
 float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG;
 uint32_t gLastImuUs = 0;
 bool gImuOk = false;
+uint8_t gImuFailCount = 0;
 
 bool readGyroZ(float& dps) {
   Wire.beginTransmission(0x68);
@@ -568,6 +569,7 @@ bool readGyroZ(float& dps) {
 
 bool initImu() {
   hal::initI2C(PIN_I2C_SDA, PIN_I2C_SCL);
+  Wire.setTimeOut(50);
   Wire.beginTransmission(0x68);
   Wire.write(0x6B);
   Wire.write(0x00);
@@ -577,13 +579,19 @@ bool initImu() {
   if (ok < 150) return false;
   gGyroBias = sum / (float)ok;
   gLastImuUs = micros();
+  gImuFailCount = 0;
   gImuOk = true;
   return true;
 }
 
 void updateImu() {
   float dps = 0.0f;
-  if (!readGyroZ(dps)) { gImuOk = false; return; }
+  if (!readGyroZ(dps)) {
+    if (gImuFailCount < 10) gImuFailCount++;
+    if (gImuFailCount >= 5) gImuOk = false;
+    return;
+  }
+  gImuFailCount = 0;
   uint32_t now = micros();
   float rate = dps - gGyroBias;
   if (fabsf(rate) < 0.4f) rate = 0.0f;
@@ -597,6 +605,7 @@ void updateImu() {
 // --- ULTRASONIC DRIVER ---
 uint32_t gLastUsMs = 0;
 float gFrontCm = 999.0f;
+uint8_t gObsHits = 0;
 void updateUltrasonic(uint32_t nowMs) {
   if (nowMs - gLastUsMs < 60UL) return;
   gLastUsMs = nowMs;
@@ -604,7 +613,14 @@ void updateUltrasonic(uint32_t nowMs) {
   hal::writeDigital(PIN_US_TRIG, true);  delayMicroseconds(10);
   hal::writeDigital(PIN_US_TRIG, false);
   unsigned long dur = pulseIn(PIN_US_ECHO, HIGH, 12000UL);
-  gFrontCm = dur ? (dur * 0.0343f * 0.5f) : 999.0f;
+  if (dur >= 120UL) {
+    gFrontCm = dur * 0.0343f * 0.5f;
+    if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; }
+    else { gObsHits = 0; }
+  } else {
+    gFrontCm = 999.0f;
+    gObsHits = 0;
+  }
 }
 
 // --- NAVIGATION & SAFETY STATE ---
@@ -729,6 +745,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     publishAck("unknown", "REJECTED", false, "MALFORMED_PAYLOAD", "Missing cmdId or cmd"); return;
   }
   if (!extractJsonLong(msg, "seq", seq) || seq <= 0 || seq <= gLastSeq) {
+    Serial.print(F("[MQTT REJECT] INVALID_SEQUENCE seq=")); Serial.print(seq);
+    Serial.print(F(" last=")); Serial.println(gLastSeq);
     publishAck(cmdId, cmd, false, "INVALID_SEQUENCE", "Non-monotonic sequence"); return;
   }
   if (!extractJsonLong(msg, "ttlMs", ttlMs) || ttlMs < 250 || ttlMs > 60000) {
@@ -758,11 +776,15 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     gFault = FAULT_NONE; safeStop(FAULT_NONE);
     publishAck(cmdId, cmd, true, "FAULT_CLEARED", "Fault cleared; disarmed");
   } else if (strcmp(cmd, "ARM") == 0) {
-    if (gFault == FAULT_NONE && gImuOk) { gArmed = true; gState = NAV_ARMED_IDLE; publishAck(cmdId, cmd, true, "ARMED", "Armed idle"); }
-    else { publishAck(cmdId, cmd, false, "SAFETY_CHECK_FAILED", "Fault active or IMU not ready"); }
+    if (gFault == FAULT_NONE) {
+      gArmed = true; gState = NAV_ARMED_IDLE;
+      publishAck(cmdId, cmd, true, "ARMED", gImuOk ? "Armed idle" : "Armed (IMU offline: manual only)");
+    } else {
+      publishAck(cmdId, cmd, false, "SAFETY_CHECK_FAILED", "Clear active fault before ARM");
+    }
   } else if (strcmp(cmd, "GO") == 0) {
-    if (gArmed && gFault == FAULT_NONE && gNumWaypoints > 0) { gWpIdx = 0; beginWp(0); publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started"); }
-    else { publishAck(cmdId, cmd, false, "NOT_ARMED", "Requires ARMED state and valid mission"); }
+    if (gArmed && gFault == FAULT_NONE && gImuOk && gNumWaypoints > 0) { gWpIdx = 0; beginWp(0); publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started"); }
+    else { publishAck(cmdId, cmd, false, "NOT_ARMED", "Requires ARMED state, healthy IMU, and valid mission"); }
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
       publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
@@ -778,6 +800,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     if (durMs > 2500) durMs = 2500;
     gLastLPwm = (int16_t)constrain(lPwm, -255, 255);
     gLastRPwm = (int16_t)constrain(rPwm, -255, 255);
+    Serial.print(F("[MANUAL] L=")); Serial.print(gLastLPwm);
+    Serial.print(F(" R=")); Serial.print(gLastRPwm);
+    Serial.print(F(" dur=")); Serial.println(durMs);
     if (gLastLPwm == 0 && gLastRPwm == 0) {
       setMotors(0, 0);
       gState = NAV_ARMED_IDLE;
@@ -923,7 +948,9 @@ void setup() {
   hal::initDigitalIn(PIN_US_ECHO);
   hal::attachEncoderIsr(PIN_ENC_L, isrEncLeft);
   hal::attachEncoderIsr(PIN_ENC_R, isrEncRight);
-  initImu();
+  bool imuInit = initImu();
+  Serial.print(F("[BOOT] FW=")); Serial.print(F(FW_VERSION));
+  Serial.print(F(" | IMU=")); Serial.println(imuInit ? F("OK") : F("OFFLINE (manual WASD still allowed)"));
 
   snprintf(gTopicCmd,    sizeof(gTopicCmd),    "astar/robot/%s/cmd",       ASTAR_ROBOT_ID);
   snprintf(gTopicTel,    sizeof(gTopicTel),    "astar/robot/%s/telemetry", ASTAR_ROBOT_ID);
@@ -932,7 +959,9 @@ void setup() {
   snprintf(gTopicEvent,  sizeof(gTopicEvent),  "astar/robot/%s/event",     ASTAR_ROBOT_ID);
 
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
   WiFi.begin(ASTAR_WIFI_SSID, ASTAR_WIFI_PASSWORD);
+  Serial.print(F("[WIFI] Connecting to SSID: ")); Serial.println(ASTAR_WIFI_SSID);
 
   // TLS CA Verification using verified DigiCert Global Root G2 (NEVER setInsecure)
   gTlsClient.setCACert(ASTAR_EMQX_CA_CERT);
@@ -958,7 +987,7 @@ void loop() {
   if (gArmed && gState == NAV_MANUAL) {
     if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) {
       safeStop(FAULT_COMM_TIMEOUT);
-    } else if (gLastLPwm > 0 && gLastRPwm > 0 && gFrontCm < STOP_OBS_CM) {
+    } else if (gLastLPwm > 0 && gLastRPwm > 0 && gObsHits >= 2) {
       safeStop(FAULT_OBSTACLE);
     } else if ((long)(nowMs - gManualUntilMs) >= 0) {
       setMotors(0, 0);
@@ -971,7 +1000,7 @@ void loop() {
   if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
     if (!gImuOk) { safeStop(FAULT_IMU); }
     else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
-    else if (gFrontCm < STOP_OBS_CM) { safeStop(FAULT_OBSTACLE); }
+    else if (gObsHits >= 2) { safeStop(FAULT_OBSTACLE); }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
       if (fabsf(err) < 2.0f) {

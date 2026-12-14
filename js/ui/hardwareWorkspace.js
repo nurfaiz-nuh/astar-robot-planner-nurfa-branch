@@ -367,9 +367,12 @@ export class HardwareWorkspaceController {
     $('btn-hw-clear-fault').addEventListener('click', () => this.#sendActiveCommand('CLEAR_FAULT'));
 
     // Manual WASD drive test controls (MQTT mode only, requires ARMED state)
-    const driveManual = (dir) => {
+    const driveManual = async (dir) => {
       const adapter = this.#getActiveMqttAdapter();
-      if (!adapter || !this.latestTelemetry?.armed) return;
+      if (!adapter || !this.latestTelemetry?.armed) {
+        showToast(this.toastRegion, { message: 'Hubungkan MQTT dan klik ARM terlebih dahulu sebelum pakai WASD.', tone: 'warning' });
+        return;
+      }
       const pwm = Math.min(255, Math.max(90, Number($('wasd-pwm')?.value) || 180));
       const map = {
         w: { lPwm: pwm, rPwm: pwm, durationMs: 800 },
@@ -379,7 +382,11 @@ export class HardwareWorkspaceController {
         stop: { lPwm: 0, rPwm: 0, durationMs: 200 }
       };
       const args = map[dir];
-      if (args) adapter.sendCommand('MANUAL', args);
+      if (!args) return;
+      const res = await adapter.sendCommand('MANUAL', args);
+      if (res && !res.ok) {
+        showToast(this.toastRegion, { message: `Perintah MANUAL gagal: ${res.error}`, tone: 'error' });
+      }
     };
 
     $('btn-wasd-w')?.addEventListener('click', () => driveManual('w'));
@@ -644,7 +651,9 @@ export class HardwareWorkspaceController {
       }
       this.#appendConsole(`[MQTT] ${evt.message || (evt.connected ? 'Connected' : 'Disconnected')}`, 'sys');
     } else if (evt.type === 'tx') {
-      this.#appendConsole(`MQTT TX [${evt.topic}] > ${evt.raw}`, 'cmd');
+      if (evt.envelope?.cmd !== 'PING') {
+        this.#appendConsole(`MQTT TX [${evt.topic}] > ${evt.raw}`, 'cmd');
+      }
     } else if (evt.type === 'rx') {
       if (evt.parsed?.type === 'id') {
         this.latestId = evt.parsed;
@@ -660,12 +669,17 @@ export class HardwareWorkspaceController {
         this.#appendConsole(`MQTT RX [${evt.topic}] < ${evt.raw}`, 'telemetry');
       }
     } else if (evt.type === 'ack') {
-      this.latestAck = evt.parsed;
-      const latStr = Number.isFinite(evt.latencyMs) ? ` (${evt.latencyMs} ms)` : '';
-      this.#appendConsole(
-        `MQTT ACK [${evt.parsed.cmdId}] ${evt.parsed.ok ? 'OK' : 'REJECTED'}: ${evt.parsed.code}${evt.parsed.message ? ` — ${evt.parsed.message}` : ''}${latStr}`,
-        evt.parsed.ok ? 'ack' : 'error'
-      );
+      const isHeartbeatPong = evt.parsed.cmd === 'PING' && evt.parsed.ok;
+      if (!isHeartbeatPong || !this.latestAck) {
+        this.latestAck = evt.parsed;
+      }
+      if (!isHeartbeatPong) {
+        const latStr = Number.isFinite(evt.latencyMs) ? ` (${evt.latencyMs} ms)` : '';
+        this.#appendConsole(
+          `MQTT ACK [${evt.parsed.cmdId}] ${evt.parsed.ok ? 'OK' : 'REJECTED'}: ${evt.parsed.code}${evt.parsed.message ? ` — ${evt.parsed.message}` : ''}${latStr}`,
+          evt.parsed.ok ? 'ack' : 'error'
+        );
+      }
     } else if (evt.type === 'status') {
       this.latestMqttStatus = evt.parsed;
       const staleNote = evt.parsed.stale ? ' [STALE RETAINED]' : '';
