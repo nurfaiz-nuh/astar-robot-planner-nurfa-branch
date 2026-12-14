@@ -830,6 +830,8 @@
 .code-output {
   margin: 0;
   padding: 12px 14px;
+  max-width: 100%;
+  min-width: 0;
   max-height: 260px;
   overflow: auto;
   background-color: var(--bg-inset);
@@ -841,7 +843,10 @@
   white-space: pre;
 }
 
-#hw-build-info {
+#hw-build-info,
+#hw-serial-console,
+#util-serial-mirror,
+#util-validation-mirror {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

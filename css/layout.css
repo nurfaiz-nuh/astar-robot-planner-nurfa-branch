@@ -386,14 +386,19 @@
 /* Full-Width Workspace Views (Editorial Engineering Sheet Proportions) */
 .page-workspace {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
+  max-width: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: var(--space-6) var(--space-8);
 }
 
 .page-container {
+  width: 100%;
   max-width: 1320px;
+  min-width: 0;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -463,6 +468,8 @@
   display: flex;
   flex-direction: column;
   height: var(--utility-height);
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
 }
 

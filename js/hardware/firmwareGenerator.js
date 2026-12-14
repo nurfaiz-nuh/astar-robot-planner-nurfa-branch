@@ -459,7 +459,7 @@ const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
 const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
 const int16_t MIN_PWM     = ${safety.minPwm ?? 90};
 const int16_t MAX_PWM     = ${safety.maxPwm ?? 200};
-const uint32_t COMM_TO_MS = ${safety.commTimeoutMs ?? 5000}UL;
+const uint32_t COMM_TO_MS = ${Math.max(5000, Number(safety.commTimeoutMs) || 5000)}UL;
 const uint32_t BAUD_RATE  = ${safety.baudRate ?? 115200}UL;
 const uint8_t MAX_WAYPOINTS = 48;
 
@@ -819,6 +819,10 @@ void ensureConnectivity(uint32_t nowMs) {
     gLastSeq = 0; // Reset monotonic session window on clean reconnect
     gMqtt.subscribe(gTopicCmd, 1);
     publishStatus(true, "mqtt_connected");
+    Serial.println(F("[MQTT] Connected to EMQX Cloud"));
+  } else {
+    Serial.print(F("[MQTT] Connect failed rc="));
+    Serial.println(gMqtt.state());
   }
 }
 

@@ -311,14 +311,23 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
     return { ok: true, cmdId: envelope.cmdId, seq: envelope.seq, envelope };
   }
 
-  async transferMission({ waypoints, startPose, forceOverwrite = false }) {
+  async transferMission({ waypoints, startPose, forceOverwrite = false, ackTimeoutMs = 1500 }) {
     const plan = buildMissionTransferFrames({ waypoints, startPose, forceOverwrite });
     if (!plan.ok) return plan;
     const sentCmdIds = [];
     for (const frame of plan.frames) {
+      const ackPromise = this.#waitForAck(ackTimeoutMs);
       const res = await this.sendCommand(frame.cmd, frame.args, { ttlMs: 8000 });
-      if (!res.ok) return { ok: false, error: res.error, missionId: plan.missionId };
+      if (!res.ok) {
+        ackPromise.cancel();
+        return { ok: false, error: res.error, missionId: plan.missionId };
+      }
       sentCmdIds.push(res.cmdId);
+      // Pace frames to protect PubSubClient's shared RX/TX packet buffer on ESP32
+      const ack = await ackPromise.wait(res.cmdId);
+      if (ack && !ack.ok) {
+        return { ok: false, error: `${ack.code}: ${ack.message}`, missionId: plan.missionId };
+      }
     }
     return {
       ok: true,
@@ -327,6 +336,45 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
       totalChunks: plan.totalChunks,
       checksum: plan.checksum,
       cmdIds: sentCmdIds
+    };
+  }
+
+  #waitForAck(timeoutMs) {
+    let settled = false;
+    let timer = null;
+    let targetCmdId = null;
+    let resolver = null;
+
+    const unsub = this.onMessage((msg) => {
+      if (settled || msg.topic !== this.topics.ack) return;
+      const parsed = parseMqttAck(msg.raw);
+      if (parsed.ok && (!targetCmdId || parsed.ack.cmdId === targetCmdId)) {
+        settled = true;
+        if (timer) clearTimeout(timer);
+        unsub();
+        resolver?.(parsed.ack);
+      }
+    });
+
+    return {
+      wait: (cmdId) => {
+        targetCmdId = cmdId;
+        return new Promise((resolve) => {
+          resolver = resolve;
+          timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              unsub();
+              resolve(null);
+            }
+          }, timeoutMs);
+        });
+      },
+      cancel: () => {
+        settled = true;
+        if (timer) clearTimeout(timer);
+        unsub();
+      }
     };
   }
 

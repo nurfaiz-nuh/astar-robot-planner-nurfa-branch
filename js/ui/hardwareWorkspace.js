@@ -31,6 +31,7 @@ export class HardwareWorkspaceController {
     this.latestAck = null;
     this.latestMqttStatus = null;
     this.activeTransportKind = 'serial'; // 'serial' | 'mqtt' | 'mqtt_mock'
+    this.mqttHeartbeatTimer = null;
     this.connectionState = { connected: false, mode: 'offline', baudRate: 115200 };
 
     this.serialClient = new HardwareSerialClient({
@@ -494,6 +495,7 @@ export class HardwareWorkspaceController {
   }
 
   async #disconnectAllTransports({ silent = false } = {}) {
+    this.#stopMqttHeartbeat();
     await this.serialClient.disconnect();
     await this.mqttClient.disconnect({ clearCredentials: true, sendSafeDisarm: true, silent });
     await this.mockMqttClient.disconnect({ silent });
@@ -502,6 +504,33 @@ export class HardwareWorkspaceController {
     this.latestMqttStatus = null;
     this.connectionState = { connected: false, mode: 'offline', baudRate: this.serialClient.baudRate };
     if (!silent) this.#renderConnectionAndTelemetry();
+  }
+
+  #syncMqttHeartbeat() {
+    const shouldPing = (
+      (this.activeTransportKind === 'mqtt' && this.mqttClient.connected) ||
+      (this.activeTransportKind === 'mqtt_mock' && this.mockMqttClient.connected)
+    ) && Boolean(this.latestTelemetry?.armed);
+
+    if (shouldPing && !this.mqttHeartbeatTimer) {
+      this.mqttHeartbeatTimer = setInterval(() => {
+        const adapter = this.#getActiveMqttAdapter();
+        if (!adapter || !this.latestTelemetry?.armed) {
+          this.#stopMqttHeartbeat();
+          return;
+        }
+        adapter.sendCommand('PING');
+      }, 1500);
+    } else if (!shouldPing && this.mqttHeartbeatTimer) {
+      this.#stopMqttHeartbeat();
+    }
+  }
+
+  #stopMqttHeartbeat() {
+    if (this.mqttHeartbeatTimer) {
+      clearInterval(this.mqttHeartbeatTimer);
+      this.mqttHeartbeatTimer = null;
+    }
   }
 
   async #sendActiveCommand(cmd) {
@@ -550,6 +579,7 @@ export class HardwareWorkspaceController {
     } else if (evt.type === 'error') {
       this.#appendConsole(`[MQTT ERR] ${evt.message}`);
     }
+    this.#syncMqttHeartbeat();
     this.#renderConnectionAndTelemetry();
   }
 
