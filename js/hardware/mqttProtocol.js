@@ -33,12 +33,13 @@ export const MQTT_COMMANDS = Object.freeze([
   'E-STOP',
   'GO',
   'CLEAR_FAULT',
+  'MANUAL',
   'MISSION_BEGIN',
   'MISSION_CHUNK',
   'MISSION_COMMIT'
 ]);
 
-export const MOTION_COMMANDS = Object.freeze(['ARM', 'GO', 'STOP', 'E-STOP', 'DISARM']);
+export const MOTION_COMMANDS = Object.freeze(['ARM', 'GO', 'STOP', 'E-STOP', 'DISARM', 'MANUAL']);
 
 export const MAX_WAYPOINTS_PER_MISSION = 48;
 export const WAYPOINTS_PER_CHUNK = 6;
@@ -171,6 +172,16 @@ export function validateCommandArgs(cmd, args = {}) {
     }
     if (!Number.isInteger(args.checksum)) {
       return { ok: false, error: 'MISSION_COMMIT requires integer args.checksum.' };
+    }
+  } else if (cmd === 'MANUAL') {
+    if (!Number.isInteger(args.lPwm) || args.lPwm < -255 || args.lPwm > 255) {
+      return { ok: false, error: 'MANUAL requires integer args.lPwm in [-255, 255].' };
+    }
+    if (!Number.isInteger(args.rPwm) || args.rPwm < -255 || args.rPwm > 255) {
+      return { ok: false, error: 'MANUAL requires integer args.rPwm in [-255, 255].' };
+    }
+    if (args.durationMs !== undefined && (!Number.isInteger(args.durationMs) || args.durationMs < 100 || args.durationMs > 2500)) {
+      return { ok: false, error: 'MANUAL args.durationMs must be an integer in [100, 2500].' };
     }
   }
   return { ok: true };

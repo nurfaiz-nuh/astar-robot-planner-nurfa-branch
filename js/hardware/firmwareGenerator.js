@@ -469,7 +469,7 @@ const uint32_t BAUD_RATE  = ${safety.baudRate ?? 115200}UL;
 const uint8_t MAX_WAYPOINTS = 48;
 
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
-enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5 };
+enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
 enum SafetyFault : uint8_t { FAULT_NONE=0, FAULT_ESTOP=1, FAULT_COMM_TIMEOUT=2, FAULT_OBSTACLE=3, FAULT_IMU=4, FAULT_MQTT_LOST=5 };
 struct Waypoint2D { float xCm; float yCm; };
 
@@ -480,6 +480,7 @@ const char* navStateName(NavState s) {
     case NAV_TURNING: return "TURNING";
     case NAV_MOVING: return "MOVING";
     case NAV_GOAL_REACHED: return "GOAL_REACHED";
+    case NAV_MANUAL: return "MANUAL";
     default: return "FAULT_STOP";
   }
 }
@@ -614,7 +615,7 @@ float gPosX = START_X_CM, gPosY = START_Y_CM;
 uint8_t gWpIdx = 0;
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 int32_t gSegStartL = 0, gSegStartR = 0;
-uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0;
+uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0, gManualUntilMs = 0;
 int16_t gLastLPwm = 0, gLastRPwm = 0;
 long gLastSeq = 0;
 char gSeenIds[16][32] = {};
@@ -762,6 +763,31 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } else if (strcmp(cmd, "GO") == 0) {
     if (gArmed && gFault == FAULT_NONE && gNumWaypoints > 0) { gWpIdx = 0; beginWp(0); publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started"); }
     else { publishAck(cmdId, cmd, false, "NOT_ARMED", "Requires ARMED state and valid mission"); }
+  } else if (strcmp(cmd, "MANUAL") == 0) {
+    if (!gArmed || gFault != FAULT_NONE) {
+      publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
+      return;
+    }
+    long lPwm = 0, rPwm = 0, durMs = 800;
+    if (!extractJsonLong(msg, "lPwm", lPwm) || !extractJsonLong(msg, "rPwm", rPwm)) {
+      publishAck(cmdId, cmd, false, "MISSING_ARGUMENTS", "Missing lPwm or rPwm");
+      return;
+    }
+    extractJsonLong(msg, "durationMs", durMs);
+    if (durMs < 100) durMs = 100;
+    if (durMs > 2500) durMs = 2500;
+    gLastLPwm = (int16_t)constrain(lPwm, -255, 255);
+    gLastRPwm = (int16_t)constrain(rPwm, -255, 255);
+    if (gLastLPwm == 0 && gLastRPwm == 0) {
+      setMotors(0, 0);
+      gState = NAV_ARMED_IDLE;
+      gManualUntilMs = 0;
+    } else {
+      gState = NAV_MANUAL;
+      gManualUntilMs = millis() + (uint32_t)durMs;
+      setMotors(gLastLPwm, gLastRPwm);
+    }
+    publishAck(cmdId, cmd, true, "MANUAL_OK", "Manual drive active");
   } else if (strcmp(cmd, "MISSION_BEGIN") == 0) {
     if (gState == NAV_MOVING || gState == NAV_TURNING) {
       publishAck(cmdId, cmd, false, "MISSION_ACTIVE", "Cannot overwrite active mission while moving");
@@ -927,6 +953,19 @@ void loop() {
 
   updateImu();
   updateUltrasonic(nowMs);
+
+  // Manual WASD pulse drive (auto-stops after durationMs for safety)
+  if (gArmed && gState == NAV_MANUAL) {
+    if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) {
+      safeStop(FAULT_COMM_TIMEOUT);
+    } else if (gLastLPwm > 0 && gLastRPwm > 0 && gFrontCm < STOP_OBS_CM) {
+      safeStop(FAULT_OBSTACLE);
+    } else if ((long)(nowMs - gManualUntilMs) >= 0) {
+      setMotors(0, 0);
+      gLastLPwm = 0; gLastRPwm = 0;
+      gState = NAV_ARMED_IDLE;
+    }
+  }
 
   // Local navigation & safety loop — internet latency is NEVER in the motor feedback loop
   if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {

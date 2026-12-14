@@ -782,6 +782,31 @@
                 <button type="button" class="btn" id="btn-hw-go" disabled>GO</button>
                 <button type="button" class="btn btn-ghost" id="btn-hw-clear-fault" disabled>Clear Fault</button>
               </div>
+
+              <!-- Manual Drive Test (WASD — MQTT Mode, Requires ARM) -->
+              <div id="monitor-wasd-panel" class="panel-section" hidden>
+                <div class="surface-panel-header">
+                  <div>
+                    <h4 class="section-heading">Manual drive test (WASD)</h4>
+                    <span class="panel-subtitle">Klik tombol atau tekan keyboard <code>W/A/S/D</code> (berhenti otomatis 0.8s per pulsa, <code>Spasi/X</code> stop). Aktif setelah <strong>ARM</strong>.</span>
+                  </div>
+                  <label class="inline-control" for="wasd-pwm">
+                    <span>PWM</span>
+                    <select id="wasd-pwm" class="select-control mono" aria-label="Kecepatan PWM manual">
+                      <option value="140">140</option>
+                      <option value="180" selected>180</option>
+                      <option value="220">220</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="action-row">
+                  <button type="button" class="btn btn-sm" id="btn-wasd-w" disabled>W · Maju</button>
+                  <button type="button" class="btn btn-sm" id="btn-wasd-a" disabled>A · Kiri</button>
+                  <button type="button" class="btn btn-sm" id="btn-wasd-s" disabled>S · Mundur</button>
+                  <button type="button" class="btn btn-sm" id="btn-wasd-d" disabled>D · Kanan</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-stop" disabled>X · Stop</button>
+                </div>
+              </div>
               <div id="monitor-offline-banner" class="notice-box">
                 <span>Status saat ini <strong>Disconnected (Offline)</strong>. Tidak ada data sensor langsung yang dikarang. Hubungkan perangkat via Web Serial, MQTT Wireless (ESP32), atau aktifkan <strong>Mock (Offline)</strong> untuk uji protokol.</span>
               </div>

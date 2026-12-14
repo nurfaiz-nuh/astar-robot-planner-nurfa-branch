@@ -273,13 +273,16 @@ export class HardwareWorkspaceController {
         if (mode === 'mqtt') {
           if (serialPanel) serialPanel.hidden = true;
           if (mqttPanel) mqttPanel.hidden = false;
+          if ($('monitor-wasd-panel')) $('monitor-wasd-panel').hidden = false;
         } else if (mode === 'offline') {
           await this.#disconnectAllTransports();
           if (serialPanel) serialPanel.hidden = false;
           if (mqttPanel) mqttPanel.hidden = true;
+          if ($('monitor-wasd-panel')) $('monitor-wasd-panel').hidden = true;
         } else {
           if (serialPanel) serialPanel.hidden = false;
           if (mqttPanel) mqttPanel.hidden = true;
+          if ($('monitor-wasd-panel')) $('monitor-wasd-panel').hidden = true;
           if (mode === 'mock' && !this.connectionState.connected) {
             $('btn-hw-mock')?.click();
           }
@@ -362,6 +365,46 @@ export class HardwareWorkspaceController {
     $('btn-hw-estop').addEventListener('click', () => this.#sendActiveCommand(this.#isMqttActive() ? 'E-STOP' : 'STOP'));
     $('btn-hw-go').addEventListener('click', () => this.#sendActiveCommand('GO'));
     $('btn-hw-clear-fault').addEventListener('click', () => this.#sendActiveCommand('CLEAR_FAULT'));
+
+    // Manual WASD drive test controls (MQTT mode only, requires ARMED state)
+    const driveManual = (dir) => {
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter || !this.latestTelemetry?.armed) return;
+      const pwm = Math.min(255, Math.max(90, Number($('wasd-pwm')?.value) || 180));
+      const map = {
+        w: { lPwm: pwm, rPwm: pwm, durationMs: 800 },
+        s: { lPwm: -pwm, rPwm: -pwm, durationMs: 800 },
+        a: { lPwm: -pwm, rPwm: pwm, durationMs: 800 },
+        d: { lPwm: pwm, rPwm: -pwm, durationMs: 800 },
+        stop: { lPwm: 0, rPwm: 0, durationMs: 200 }
+      };
+      const args = map[dir];
+      if (args) adapter.sendCommand('MANUAL', args);
+    };
+
+    $('btn-wasd-w')?.addEventListener('click', () => driveManual('w'));
+    $('btn-wasd-a')?.addEventListener('click', () => driveManual('a'));
+    $('btn-wasd-s')?.addEventListener('click', () => driveManual('s'));
+    $('btn-wasd-d')?.addEventListener('click', () => driveManual('d'));
+    $('btn-wasd-stop')?.addEventListener('click', () => driveManual('stop'));
+
+    document.addEventListener('keydown', (e) => {
+      const monitorView = $('view-monitor');
+      if (!monitorView || monitorView.hidden) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter || !this.latestTelemetry?.armed) return;
+      const k = e.key.toLowerCase();
+      if (k === 'w' || k === 'a' || k === 's' || k === 'd') {
+        e.preventDefault();
+        driveManual(k);
+      } else if (k === 'x' || e.key === ' ') {
+        e.preventDefault();
+        driveManual('stop');
+      }
+    });
 
     // Troubleshoot Console Controls (filter, resize toggle, copy bundle, clear)
     $('hw-console-filter')?.addEventListener('change', (e) => {
@@ -742,6 +785,12 @@ export class HardwareWorkspaceController {
     $('btn-hw-estop').disabled = !conn;
     $('btn-hw-go').disabled = !conn;
     $('btn-hw-clear-fault').disabled = !conn;
+
+    const canManual = isMqttConn && Boolean(this.latestTelemetry?.armed);
+    for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
+      const el = $(id);
+      if (el) el.disabled = !canManual;
+    }
 
     const badge = $('hw-conn-status');
     let connLabel = 'Offline';

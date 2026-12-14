@@ -191,8 +191,12 @@ await test('5. Mock MQTT transport: lifecycle, ACK, duplicate/expired rejection,
   assert.equal(msn.ok, true);
   assert.equal(mock.device.activeMission.waypoints.length, planResult.wp.length - 1);
 
-  // ARM -> GO -> attempt overwriting active mission without authorization must fail
+  // ARM -> MANUAL WASD drive -> GO -> attempt overwriting active mission without authorization must fail
   assert.equal((await mock.sendCommand('ARM')).ok, true);
+  const manualFwd = await mock.sendCommand('MANUAL', { lPwm: 180, rPwm: 180, durationMs: 800 });
+  assert.equal(manualFwd.ok, true);
+  assert.equal(mock.device.lPwm, 180);
+  assert.equal(mock.device.rPwm, 180);
   assert.equal((await mock.sendCommand('GO')).ok, true);
   const overwriteBlocked = await mock.transferMission({ waypoints: planResult.wp, startPose: { x: 109, y: 15, yawDeg: 180 } });
   assert.equal(overwriteBlocked.ok, false);

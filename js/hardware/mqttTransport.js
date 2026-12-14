@@ -797,6 +797,16 @@ export class MockMqttTransport extends BaseTransportAdapter {
       this.#emitTelemetry();
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'NAV_STARTED', 'Local navigation started.') };
     }
+    if (cmd === 'MANUAL') {
+      if (!d.armed || d.fault !== 'NONE') {
+        return { ok: false, error: 'NOT_ARMED', ack: this.#emitAck(cmdId, cmd, false, 'NOT_ARMED', 'MANUAL requires ARMED state with no fault.') };
+      }
+      d.lPwm = args.lPwm;
+      d.rPwm = args.rPwm;
+      d.navState = (args.lPwm === 0 && args.rPwm === 0) ? 'ARMED_IDLE' : 'MANUAL';
+      this.#emitTelemetry();
+      return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'MANUAL_OK', `L=${args.lPwm} R=${args.rPwm}`) };
+    }
     if (cmd === 'MISSION_BEGIN') {
       if ((d.navState === 'MOVING' || d.navState === 'TURNING') && !args.forceOverwrite) {
         return { ok: false, error: 'MISSION_ACTIVE', ack: this.#emitAck(cmdId, cmd, false, 'MISSION_ACTIVE', 'Cannot overwrite active mission without explicit authorization.') };
