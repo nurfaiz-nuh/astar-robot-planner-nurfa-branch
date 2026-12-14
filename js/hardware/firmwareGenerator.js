@@ -38,9 +38,14 @@ export function generateMultiMcuFirmware({ hwConfig, planResult, params, startHe
   const board = getBoardById(hwConfig.boardId);
   const family = getFamilyById(board.family);
   const isAvr = board.family === 'avr';
+  const useMqtt = !isAvr && hwConfig.components.communication === 'comm-mqtt-esp32';
   const driverMode = hwConfig.components.motorDriver === 'driver-generic-in1-in2'
     ? 'DRIVER_MODE_DUAL_PWM'
     : 'DRIVER_MODE_PWM_DIR';
+
+  if (useMqtt) {
+    return generateEsp32MqttFirmware({ board, family, hwConfig, validation, planResult, params, startHeading, driverMode });
+  }
 
   const wpEntries = planResult.wp
     .slice(1)
@@ -387,6 +392,568 @@ void loop() {
       `Core: ${family.corePackage} (${board.framework})`,
       `Compile check: arduino-cli compile --fqbn ${fqbn} <folder_sketch>`,
       `Safety: Motor dinonaktifkan saat boot. Kirim perintah 'ARM' lalu 'GO' secara eksplisit setelah pengujian roda terangkat.`
+    ],
+    code
+  };
+}
+
+function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planResult, params, startHeading, driverMode }) {
+  const waypointCount = planResult ? Math.max(0, planResult.wp.length - 1) : 0;
+  const wpEntries = planResult.wp
+    .slice(1)
+    .map((pt) => `{${pt[0].toFixed(1)}f, ${pt[1].toFixed(1)}f}`)
+    .join(', ');
+
+  const startX = planResult.wp[0][0].toFixed(1);
+  const startY = planResult.wp[0][1].toFixed(1);
+  const startYaw = [0, 90, 180, -90][startHeading] ?? 0;
+  const p = hwConfig.pins;
+  const safety = hwConfig.safety || {};
+
+  const code = `// ============================================================================
+// A* ROBOT PLANNER — ESP32 MQTT OVER TLS FIRMWARE (Protocol v1.0)
+// Target Board : ${board.name}
+// Target MCU   : ${board.mcu} (${board.architecture})
+// Framework    : ${board.framework} | FQBN: ${hwConfig.fqbn || board.fqbn}
+// Validation   : ${validation.status} (Verification: ${hwConfig.verificationStatus})
+// Security     : Strict TLS CA verification via ASTAR_EMQX_CA_CERT
+//                Place firmware/config/astar_secrets.h in this sketch folder.
+// SAFETY       : Motors DISABLED on boot. Local safety enforced on ESP32.
+//                USB Serial E-STOP remains active independently of MQTT.
+// ============================================================================
+#include <Arduino.h>
+#include <Wire.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <PubSubClient.h>
+#include <math.h>
+#include <string.h>
+#include "astar_secrets.h"
+
+#define FW_VERSION "4.1.0-MQTT"
+#define TARGET_MCU "${board.mcu}"
+#define TARGET_BOARD "${board.id}"
+#define MQTT_PROTO_VER "1.0"
+
+#define DRIVER_MODE_PWM_DIR 1
+#define DRIVER_MODE_DUAL_PWM 2
+#define ACTIVE_DRIVER_MODE ${driverMode}
+
+// --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
+const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
+const uint8_t PIN_ENC_R   = ${resolvePinMacro(board, p.encRight)};
+const uint8_t PIN_ML_PWM  = ${driverMode === 'DRIVER_MODE_PWM_DIR' ? resolvePinMacro(board, p.motorLeftPwm) : '255'};
+const uint8_t PIN_ML_IN1  = ${resolvePinMacro(board, p.motorLeftIn1)};
+const uint8_t PIN_ML_IN2  = ${resolvePinMacro(board, p.motorLeftIn2)};
+const uint8_t PIN_MR_PWM  = ${driverMode === 'DRIVER_MODE_PWM_DIR' ? resolvePinMacro(board, p.motorRightPwm) : '255'};
+const uint8_t PIN_MR_IN1  = ${resolvePinMacro(board, p.motorRightIn1)};
+const uint8_t PIN_MR_IN2  = ${resolvePinMacro(board, p.motorRightIn2)};
+const uint8_t PIN_US_TRIG = ${resolvePinMacro(board, p.usTrig)};
+const uint8_t PIN_US_ECHO = ${resolvePinMacro(board, p.usEcho)};
+const int8_t  PIN_I2C_SDA = ${resolvePinMacro(board, p.imuSda)};
+const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
+
+// --- PROVISIONAL ROBOT & SAFETY PARAMETERS ---
+const float WHEEL_R_CM    = ${params.rr}f;
+const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
+const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
+const int16_t MIN_PWM     = ${safety.minPwm ?? 90};
+const int16_t MAX_PWM     = ${safety.maxPwm ?? 200};
+const uint32_t COMM_TO_MS = ${safety.commTimeoutMs ?? 5000}UL;
+const uint32_t BAUD_RATE  = ${safety.baudRate ?? 115200}UL;
+const uint8_t MAX_WAYPOINTS = 48;
+
+// --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
+enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5 };
+enum SafetyFault : uint8_t { FAULT_NONE=0, FAULT_ESTOP=1, FAULT_COMM_TIMEOUT=2, FAULT_OBSTACLE=3, FAULT_IMU=4, FAULT_MQTT_LOST=5 };
+struct Waypoint2D { float xCm; float yCm; };
+
+const char* navStateName(NavState s) {
+  switch (s) {
+    case NAV_DISARMED: return "DISARMED";
+    case NAV_ARMED_IDLE: return "ARMED_IDLE";
+    case NAV_TURNING: return "TURNING";
+    case NAV_MOVING: return "MOVING";
+    case NAV_GOAL_REACHED: return "GOAL_REACHED";
+    default: return "FAULT_STOP";
+  }
+}
+
+const char* faultName(SafetyFault f) {
+  switch (f) {
+    case FAULT_NONE: return "NONE";
+    case FAULT_ESTOP: return "ESTOP";
+    case FAULT_COMM_TIMEOUT: return "COMM_TIMEOUT";
+    case FAULT_OBSTACLE: return "OBSTACLE";
+    case FAULT_IMU: return "IMU_FAULT";
+    case FAULT_MQTT_LOST: return "MQTT_DISCONNECTED";
+    default: return "UNKNOWN";
+  }
+}
+
+// --- PLATFORM ADAPTER: ESPRESSIF ARDUINO-ESP32 3.x (${board.mcu}) ---
+#define HAL_ISR_ATTR IRAM_ATTR
+namespace hal {
+  inline portMUX_TYPE gEncMux = portMUX_INITIALIZER_UNLOCKED;
+  inline void initPwmPin(uint8_t pin, uint32_t freqHz) { ledcAttach(pin, freqHz, 8); ledcWrite(pin, 0); }
+  inline void writePwm(uint8_t pin, uint8_t d) { ledcWrite(pin, d); }
+  inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
+  inline void initDigitalIn(uint8_t pin) { pinMode(pin, INPUT); }
+  inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
+  inline void initI2C(int8_t sda, int8_t scl) { Wire.begin(sda, scl); }
+  inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
+  inline int32_t readAtomicInt32(volatile int32_t* ptr) { portENTER_CRITICAL(&gEncMux); int32_t v = *ptr; portEXIT_CRITICAL(&gEncMux); return v; }
+}
+
+// --- MISSION BUFFER (INITIALIZED FROM A* PLANNER, UPDATABLE VIA MQTT MISSION TRANSFER) ---
+Waypoint2D gWaypoints[MAX_WAYPOINTS] = { ${wpEntries} };
+uint8_t gNumWaypoints = ${Math.min(waypointCount, 48)};
+char gActiveMissionId[32] = "boot-plan";
+Waypoint2D gStagingWaypoints[MAX_WAYPOINTS];
+uint8_t gStagingCount = 0;
+uint8_t gStagingExpected = 0;
+char gStagingMissionId[32] = "";
+
+const float START_X_CM = ${startX}f;
+const float START_Y_CM = ${startY}f;
+const float START_YAW_DEG = ${startYaw}.0f;
+
+// --- ENCODER ISRs ---
+volatile int32_t gTicksL = 0;
+volatile int32_t gTicksR = 0;
+void HAL_ISR_ATTR isrEncLeft()  { gTicksL++; }
+void HAL_ISR_ATTR isrEncRight() { gTicksR++; }
+
+// --- MOTOR DRIVER ---
+void driveChannel(uint8_t pwmPin, uint8_t in1, uint8_t in2, int16_t cmd) {
+  if (cmd > 255) cmd = 255;
+  if (cmd < -255) cmd = -255;
+  uint8_t mag = (uint8_t)abs(cmd);
+#if ACTIVE_DRIVER_MODE == DRIVER_MODE_PWM_DIR
+  hal::writeDigital(in1, cmd > 0);
+  hal::writeDigital(in2, cmd < 0);
+  hal::writePwm(pwmPin, mag);
+#else
+  (void)pwmPin;
+  hal::writePwm(in1, cmd > 0 ? mag : 0);
+  hal::writePwm(in2, cmd < 0 ? mag : 0);
+#endif
+}
+
+void setMotors(int16_t lCmd, int16_t rCmd) {
+  driveChannel(PIN_ML_PWM, PIN_ML_IN1, PIN_ML_IN2, lCmd);
+  driveChannel(PIN_MR_PWM, PIN_MR_IN1, PIN_MR_IN2, rCmd);
+}
+
+// --- MPU6050 IMU DRIVER ---
+float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG;
+uint32_t gLastImuUs = 0;
+bool gImuOk = false;
+
+bool readGyroZ(float& dps) {
+  Wire.beginTransmission(0x68);
+  Wire.write(0x47);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom((uint8_t)0x68, (uint8_t)2) < 2 || Wire.available() < 2) return false;
+  int16_t raw = (int16_t)((Wire.read() << 8) | Wire.read());
+  dps = (float)raw / 131.0f;
+  return true;
+}
+
+bool initImu() {
+  hal::initI2C(PIN_I2C_SDA, PIN_I2C_SCL);
+  Wire.beginTransmission(0x68);
+  Wire.write(0x6B);
+  Wire.write(0x00);
+  if (Wire.endTransmission() != 0) return false;
+  float sum = 0.0f; uint16_t ok = 0;
+  for (uint16_t i = 0; i < 150; i++) { float d = 0.0f; if (readGyroZ(d)) { sum += d; ok++; } delay(2); }
+  if (ok < 80) return false;
+  gGyroBias = sum / (float)ok;
+  gLastImuUs = micros();
+  gImuOk = true;
+  return true;
+}
+
+void updateImu() {
+  float dps = 0.0f;
+  if (!readGyroZ(dps)) { gImuOk = false; return; }
+  uint32_t now = micros();
+  gYawDeg += (dps - gGyroBias) * ((float)(now - gLastImuUs) * 1e-6f);
+  gLastImuUs = now;
+  while (gYawDeg > 180.0f) gYawDeg -= 360.0f;
+  while (gYawDeg <= -180.0f) gYawDeg += 360.0f;
+  gImuOk = true;
+}
+
+// --- ULTRASONIC DRIVER ---
+uint32_t gLastUsMs = 0;
+float gFrontCm = 999.0f;
+void updateUltrasonic(uint32_t nowMs) {
+  if (nowMs - gLastUsMs < 60UL) return;
+  gLastUsMs = nowMs;
+  hal::writeDigital(PIN_US_TRIG, false); delayMicroseconds(2);
+  hal::writeDigital(PIN_US_TRIG, true);  delayMicroseconds(10);
+  hal::writeDigital(PIN_US_TRIG, false);
+  unsigned long dur = pulseIn(PIN_US_ECHO, HIGH, 12000UL);
+  gFrontCm = dur ? (dur * 0.0343f * 0.5f) : 999.0f;
+}
+
+// --- NAVIGATION & SAFETY STATE ---
+NavState gState = NAV_DISARMED;
+SafetyFault gFault = FAULT_NONE;
+bool gArmed = false;
+float gPosX = START_X_CM, gPosY = START_Y_CM;
+uint8_t gWpIdx = 0;
+float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
+int32_t gSegStartL = 0, gSegStartR = 0;
+uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0;
+int16_t gLastLPwm = 0, gLastRPwm = 0;
+long gLastSeq = 0;
+char gSeenIds[16][32] = {};
+uint8_t gSeenHead = 0, gSeenCount = 0;
+char gSerialRx[36]; uint8_t gSerialRxLen = 0;
+
+// --- MQTT OVER TLS CLIENT ---
+WiFiClientSecure gTlsClient;
+PubSubClient gMqtt(gTlsClient);
+char gTopicCmd[64], gTopicTel[64], gTopicStatus[64], gTopicAck[64], gTopicEvent[64];
+
+float wrapDeg(float a) { while (a > 180.0f) a -= 360.0f; while (a <= -180.0f) a += 360.0f; return a; }
+
+void publishEvent(const char* kind, const char* detail) {
+  if (!gMqtt.connected()) return;
+  char buf[192];
+  snprintf(buf, sizeof(buf), "{\\"v\\":\\"%s\\",\\"event\\":\\"%s\\",\\"detail\\":\\"%s\\",\\"tMs\\":%lu}",
+           MQTT_PROTO_VER, kind, detail, (unsigned long)millis());
+  gMqtt.publish(gTopicEvent, buf, false);
+}
+
+void publishAck(const char* cmdId, const char* cmd, bool ok, const char* code, const char* msg) {
+  if (!gMqtt.connected()) return;
+  char buf[256];
+  snprintf(buf, sizeof(buf),
+           "{\\"v\\":\\"%s\\",\\"cmdId\\":\\"%s\\",\\"cmd\\":\\"%s\\",\\"ok\\":%s,\\"code\\":\\"%s\\",\\"message\\":\\"%s\\",\\"ts\\":%lu}",
+           MQTT_PROTO_VER, cmdId, cmd, ok ? "true" : "false", code, msg, (unsigned long)millis());
+  gMqtt.publish(gTopicAck, buf, false);
+}
+
+void publishStatus(bool online, const char* reason) {
+  if (!gMqtt.connected()) return;
+  char buf[256];
+  snprintf(buf, sizeof(buf),
+           "{\\"v\\":\\"%s\\",\\"online\\":%s,\\"state\\":\\"%s\\",\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\",\\"reason\\":\\"%s\\",\\"ts\\":%lu}",
+           MQTT_PROTO_VER, online ? "true" : "false", online ? "online" : "offline",
+           TARGET_MCU, TARGET_BOARD, FW_VERSION, reason, (unsigned long)millis());
+  gMqtt.publish(gTopicStatus, buf, true);
+}
+
+void safeStop(SafetyFault f) {
+  setMotors(0, 0);
+  gLastLPwm = 0; gLastRPwm = 0;
+  gArmed = false;
+  if (f != FAULT_NONE) { gFault = f; gState = NAV_FAULT_STOP; publishEvent("SAFETY_STOP", faultName(f)); }
+  else { gState = NAV_DISARMED; }
+}
+
+void beginWp(uint8_t idx) {
+  Waypoint2D wp = gWaypoints[idx];
+  float dx = wp.xCm - gPosX, dy = wp.yCm - gPosY;
+  gSegDist = hypotf(dx, dy);
+  gTargetYaw = wrapDeg(atan2f(dy, dx) * 57.2957795f);
+  gSegStartL = hal::readAtomicInt32(&gTicksL);
+  gSegStartR = hal::readAtomicInt32(&gTicksR);
+  gState = NAV_TURNING;
+}
+
+bool extractJsonStr(const char* json, const char* key, char* out, size_t sz) {
+  char pat[32]; snprintf(pat, sizeof(pat), "\\"%s\\":\\"", key);
+  const char* p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  size_t i = 0;
+  while (*p && *p != '"' && i + 1 < sz) out[i++] = *p++;
+  out[i] = '\\0';
+  return (*p == '"');
+}
+
+bool extractJsonLong(const char* json, const char* key, long& out) {
+  char pat[32]; snprintf(pat, sizeof(pat), "\\"%s\\":", key);
+  const char* p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  while (*p == ' ') p++;
+  if (!(*p == '-' || (*p >= '0' && *p <= '9'))) return false;
+  out = strtol(p, nullptr, 10);
+  return true;
+}
+
+bool isDuplicateCmdId(const char* id) {
+  for (uint8_t i = 0; i < gSeenCount; i++) {
+    if (strcmp(gSeenIds[i], id) == 0) return true;
+  }
+  return false;
+}
+
+void recordCmdId(const char* id) {
+  strncpy(gSeenIds[gSeenHead], id, 31);
+  gSeenIds[gSeenHead][31] = '\\0';
+  gSeenHead = (gSeenHead + 1) % 16;
+  if (gSeenCount < 16) gSeenCount++;
+}
+
+void onMqttMessage(char* topic, byte* payload, unsigned int length) {
+  if (strcmp(topic, gTopicCmd) != 0) return;
+  if (length == 0 || length >= 512) { publishAck("unknown", "REJECTED", false, "PAYLOAD_SIZE", "Invalid payload size"); return; }
+
+  char msg[512];
+  memcpy(msg, payload, length);
+  msg[length] = '\\0';
+
+  char ver[12] = "", cmdId[32] = "", cmd[24] = "";
+  long seq = 0, ttlMs = 0;
+  if (!extractJsonStr(msg, "v", ver, sizeof(ver)) || strcmp(ver, MQTT_PROTO_VER) != 0) {
+    publishAck("unknown", "REJECTED", false, "UNSUPPORTED_VERSION", "Unsupported protocol version"); return;
+  }
+  if (!extractJsonStr(msg, "cmdId", cmdId, sizeof(cmdId)) || !extractJsonStr(msg, "cmd", cmd, sizeof(cmd))) {
+    publishAck("unknown", "REJECTED", false, "MALFORMED_PAYLOAD", "Missing cmdId or cmd"); return;
+  }
+  if (!extractJsonLong(msg, "seq", seq) || seq <= 0 || seq <= gLastSeq) {
+    publishAck(cmdId, cmd, false, "INVALID_SEQUENCE", "Non-monotonic sequence"); return;
+  }
+  if (!extractJsonLong(msg, "ttlMs", ttlMs) || ttlMs < 250 || ttlMs > 60000) {
+    publishAck(cmdId, cmd, false, "INVALID_TIMING", "Invalid ttlMs"); return;
+  }
+  if (isDuplicateCmdId(cmdId)) {
+    publishAck(cmdId, cmd, false, "DUPLICATE_COMMAND", "Duplicate cmdId rejected"); return;
+  }
+
+  gLastSeq = seq;
+  recordCmdId(cmdId);
+  gLastHostMs = millis();
+
+  if (strcmp(cmd, "ID") == 0) {
+    publishStatus(true, "id_request");
+    publishAck(cmdId, cmd, true, "OK", TARGET_MCU "/" TARGET_BOARD);
+  } else if (strcmp(cmd, "PING") == 0) {
+    publishAck(cmdId, cmd, true, "PONG", "alive");
+  } else if (strcmp(cmd, "E-STOP") == 0 || strcmp(cmd, "STOP") == 0) {
+    safeStop(FAULT_ESTOP);
+    publishAck(cmdId, cmd, true, "ESTOP_ACTIVE", "Motors halted immediately");
+  } else if (strcmp(cmd, "DISARM") == 0) {
+    safeStop(FAULT_NONE);
+    publishAck(cmdId, cmd, true, "DISARMED", "Motors disarmed");
+  } else if (strcmp(cmd, "CLEAR_FAULT") == 0) {
+    gFault = FAULT_NONE; safeStop(FAULT_NONE);
+    publishAck(cmdId, cmd, true, "FAULT_CLEARED", "Fault cleared; disarmed");
+  } else if (strcmp(cmd, "ARM") == 0) {
+    if (gFault == FAULT_NONE && gImuOk) { gArmed = true; gState = NAV_ARMED_IDLE; publishAck(cmdId, cmd, true, "ARMED", "Armed idle"); }
+    else { publishAck(cmdId, cmd, false, "SAFETY_CHECK_FAILED", "Fault active or IMU not ready"); }
+  } else if (strcmp(cmd, "GO") == 0) {
+    if (gArmed && gFault == FAULT_NONE && gNumWaypoints > 0) { gWpIdx = 0; beginWp(0); publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started"); }
+    else { publishAck(cmdId, cmd, false, "NOT_ARMED", "Requires ARMED state and valid mission"); }
+  } else if (strcmp(cmd, "MISSION_BEGIN") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING) {
+      publishAck(cmdId, cmd, false, "MISSION_ACTIVE", "Cannot overwrite active mission while moving");
+      return;
+    }
+    long totalWp = 0;
+    if (!extractJsonStr(msg, "missionId", gStagingMissionId, sizeof(gStagingMissionId)) || !extractJsonLong(msg, "totalWaypoints", totalWp) || totalWp < 1 || totalWp > MAX_WAYPOINTS) {
+      publishAck(cmdId, cmd, false, "MISSING_ARGUMENTS", "Invalid missionId or totalWaypoints");
+      return;
+    }
+    gStagingCount = 0;
+    gStagingExpected = (uint8_t)totalWp;
+    publishAck(cmdId, cmd, true, "MISSION_READY", gStagingMissionId);
+  } else if (strcmp(cmd, "MISSION_CHUNK") == 0) {
+    const char* arr = strstr(msg, "\\"waypoints\\":[");
+    if (!arr || gStagingExpected == 0) { publishAck(cmdId, cmd, false, "NO_STAGING_MISSION", "Call MISSION_BEGIN first"); return; }
+    arr = strchr(arr, '[');
+    while (arr && gStagingCount < gStagingExpected) {
+      const char* pair = strchr(arr + 1, '[');
+      if (!pair) break;
+      float wx = 0.0f, wy = 0.0f;
+      if (sscanf(pair, "[%f,%f]", &wx, &wy) == 2) {
+        gStagingWaypoints[gStagingCount++] = {wx, wy};
+      }
+      arr = strchr(pair, ']');
+    }
+    publishAck(cmdId, cmd, true, "CHUNK_OK", "Waypoints buffered");
+  } else if (strcmp(cmd, "MISSION_COMMIT") == 0) {
+    if (gStagingExpected == 0 || gStagingCount != gStagingExpected) {
+      publishAck(cmdId, cmd, false, "INCOMPLETE_MISSION", "Waypoint count mismatch");
+      return;
+    }
+    for (uint8_t i = 0; i < gStagingCount; i++) gWaypoints[i] = gStagingWaypoints[i];
+    gNumWaypoints = gStagingCount;
+    strncpy(gActiveMissionId, gStagingMissionId, sizeof(gActiveMissionId) - 1);
+    gStagingExpected = 0; gStagingCount = 0;
+    publishAck(cmdId, cmd, true, "MISSION_COMMITTED", gActiveMissionId);
+  } else {
+    publishAck(cmdId, cmd, false, "UNKNOWN_COMMAND", "Unsupported command");
+  }
+}
+
+void ensureConnectivity(uint32_t nowMs) {
+  if (WiFi.status() != WL_CONNECTED) {
+    if (gArmed) safeStop(FAULT_MQTT_LOST);
+    return;
+  }
+  if (gMqtt.connected()) {
+    gMqttLostAtMs = 0;
+    return;
+  }
+  if (gArmed) {
+    if (gMqttLostAtMs == 0) gMqttLostAtMs = nowMs;
+    if (nowMs - gMqttLostAtMs >= COMM_TO_MS) safeStop(FAULT_MQTT_LOST);
+  }
+  if (nowMs - gLastMqttTryMs < 3000UL) return;
+  gLastMqttTryMs = nowMs;
+
+  char clientId[48];
+  snprintf(clientId, sizeof(clientId), "astar_esp32_%s_%04X", ASTAR_ROBOT_ID, (uint16_t)(ESP.getEfuseMac() & 0xFFFF));
+  const char* lwtPayload = "{\\"v\\":\\"1.0\\",\\"online\\":false,\\"state\\":\\"offline\\",\\"reason\\":\\"lwt\\"}";
+
+  // Connect with username/password + retained LWT; NEVER auto-ARM or resume movement on reconnect!
+  if (gMqtt.connect(clientId, ASTAR_MQTT_USERNAME, ASTAR_MQTT_PASSWORD, gTopicStatus, 1, true, lwtPayload)) {
+    gLastSeq = 0; // Reset monotonic session window on clean reconnect
+    gMqtt.subscribe(gTopicCmd, 1);
+    publishStatus(true, "mqtt_connected");
+  }
+}
+
+void pollLocalSerialEstop() {
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == '\\r') continue;
+    if (c == '\\n') {
+      gSerialRx[gSerialRxLen] = '\\0';
+      if (strcmp(gSerialRx, "STOP") == 0 || strcmp(gSerialRx, "E-STOP") == 0) { safeStop(FAULT_ESTOP); Serial.println(F("V1,ACK,STOP")); }
+      else if (strcmp(gSerialRx, "DISARM") == 0) { safeStop(FAULT_NONE); Serial.println(F("V1,ACK,DISARM")); }
+      gSerialRxLen = 0;
+    } else if (gSerialRxLen < sizeof(gSerialRx) - 1) {
+      gSerialRx[gSerialRxLen++] = c;
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(BAUD_RATE);
+#if ACTIVE_DRIVER_MODE == DRIVER_MODE_PWM_DIR
+  hal::initPwmPin(PIN_ML_PWM, 20000); hal::initDigitalOut(PIN_ML_IN1); hal::initDigitalOut(PIN_ML_IN2);
+  hal::initPwmPin(PIN_MR_PWM, 20000); hal::initDigitalOut(PIN_MR_IN1); hal::initDigitalOut(PIN_MR_IN2);
+#else
+  hal::initPwmPin(PIN_ML_IN1, 20000); hal::initPwmPin(PIN_ML_IN2, 20000);
+  hal::initPwmPin(PIN_MR_IN1, 20000); hal::initPwmPin(PIN_MR_IN2, 20000);
+#endif
+  setMotors(0, 0); // Motors strictly disabled on boot
+  hal::initDigitalOut(PIN_US_TRIG);
+  hal::initDigitalIn(PIN_US_ECHO);
+  hal::attachEncoderIsr(PIN_ENC_L, isrEncLeft);
+  hal::attachEncoderIsr(PIN_ENC_R, isrEncRight);
+  initImu();
+
+  snprintf(gTopicCmd,    sizeof(gTopicCmd),    "astar/robot/%s/cmd",       ASTAR_ROBOT_ID);
+  snprintf(gTopicTel,    sizeof(gTopicTel),    "astar/robot/%s/telemetry", ASTAR_ROBOT_ID);
+  snprintf(gTopicStatus, sizeof(gTopicStatus), "astar/robot/%s/status",    ASTAR_ROBOT_ID);
+  snprintf(gTopicAck,    sizeof(gTopicAck),    "astar/robot/%s/ack",       ASTAR_ROBOT_ID);
+  snprintf(gTopicEvent,  sizeof(gTopicEvent),  "astar/robot/%s/event",     ASTAR_ROBOT_ID);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ASTAR_WIFI_SSID, ASTAR_WIFI_PASSWORD);
+
+  // TLS CA Verification using verified DigiCert Global Root G2 (NEVER setInsecure)
+  gTlsClient.setCACert(ASTAR_EMQX_CA_CERT);
+  gMqtt.setServer(ASTAR_MQTT_HOST, ASTAR_MQTT_PORT);
+  gMqtt.setBufferSize(1024);
+  gMqtt.setKeepAlive(20);
+  gMqtt.setCallback(onMqttMessage);
+}
+
+void loop() {
+  uint32_t nowMs = millis();
+  pollLocalSerialEstop();
+  ensureConnectivity(nowMs);
+  if (gMqtt.connected()) gMqtt.loop();
+
+  updateImu();
+  updateUltrasonic(nowMs);
+
+  // Local navigation & safety loop — internet latency is NEVER in the motor feedback loop
+  if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
+    if (!gImuOk) { safeStop(FAULT_IMU); }
+    else if (COMM_TO_MS > 0 && gLastHostMs > 0 && (nowMs - gLastHostMs) > COMM_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
+    else if (gFrontCm < STOP_OBS_CM) { safeStop(FAULT_OBSTACLE); }
+    else if (gState == NAV_TURNING) {
+      float err = wrapDeg(gTargetYaw - gYawDeg);
+      if (fabsf(err) < 2.0f) {
+        setMotors(0, 0);
+        gSegStartL = hal::readAtomicInt32(&gTicksL);
+        gSegStartR = hal::readAtomicInt32(&gTicksR);
+        gState = NAV_MOVING;
+      } else {
+        int16_t p = (int16_t)(2.5f * err);
+        if (p > 160) p = 160; if (p < -160) p = -160;
+        if (p > 0 && p < MIN_PWM) p = MIN_PWM;
+        if (p < 0 && p > -MIN_PWM) p = -MIN_PWM;
+        gLastLPwm = -p; gLastRPwm = p;
+        setMotors(gLastLPwm, gLastRPwm);
+      }
+    } else if (gState == NAV_MOVING) {
+      int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
+      int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
+      float tr = 0.5f * (float)(dL + dR) * CM_PER_TICK;
+      if (tr >= gSegDist) {
+        Waypoint2D wp = gWaypoints[gWpIdx];
+        gPosX = wp.xCm; gPosY = wp.yCm;
+        gWpIdx++;
+        if (gWpIdx >= gNumWaypoints) { setMotors(0, 0); gLastLPwm = 0; gLastRPwm = 0; gArmed = false; gState = NAV_GOAL_REACHED; publishEvent("GOAL_REACHED", gActiveMissionId); }
+        else { beginWp(gWpIdx); }
+      } else {
+        int16_t corr = (int16_t)(3.0f * wrapDeg(gTargetYaw - gYawDeg));
+        int16_t base = (MIN_PWM + MAX_PWM) / 2;
+        gLastLPwm = base - corr; gLastRPwm = base + corr;
+        setMotors(gLastLPwm, gLastRPwm);
+      }
+    }
+  }
+
+  if (gMqtt.connected() && (nowMs - gLastTelMs >= 250UL)) {
+    gLastTelMs = nowMs;
+    char tel[384];
+    int32_t encL = hal::readAtomicInt32(&gTicksL);
+    int32_t encR = hal::readAtomicInt32(&gTicksR);
+    snprintf(tel, sizeof(tel),
+             "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"frontCm\\":%.1f,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
+             MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
+             gPosX, gPosY, gYawDeg, gFrontCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
+             faultName(gFault), gActiveMissionId);
+    gMqtt.publish(gTopicTel, tel, false);
+  }
+}
+`;
+
+  const fqbn = hwConfig.fqbn || board.fqbn;
+  const filename = `astar_robot_${board.id.replace(/[^a-z0-9_-]/gi, '_')}_mqtt.ino`;
+
+  return {
+    ok: true,
+    blocked: false,
+    validation,
+    filename,
+    boardId: board.id,
+    fqbn,
+    family: family.name,
+    transport: 'mqtt_tls',
+    libraries: validation.libraries,
+    buildInstructions: [
+      `Board: ${board.name} (FQBN: ${fqbn})`,
+      `Core: ${family.corePackage} (${board.framework}) | Required Library: PubSubClient (>= 2.8)`,
+      `Secrets: Copy firmware/config/astar_secrets.example.h -> astar_secrets.h in the sketch folder and enter local Wi-Fi + EMQX credentials.`,
+      `TLS CA: Uses DigiCert Global Root G2 (firmware/certs/emqxsl-ca.crt). Never uses setInsecure().`,
+      `Compile check: arduino-cli compile --fqbn ${fqbn} <folder_sketch>`,
+      `Safety: Motors DISABLED on boot. USB Serial STOP/DISARM remains active even if Wi-Fi/MQTT disconnects.`
     ],
     code
   };

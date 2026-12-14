@@ -78,13 +78,24 @@ export function setPinInConfig(config, role, pinValue) {
   };
 }
 
+function stripSensitiveFields(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map(stripSensitiveFields);
+  const clean = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (/password|secret|token|apikey|privatekey/i.test(k)) continue;
+    clean[k] = stripSensitiveFields(v);
+  }
+  return clean;
+}
+
 export function exportHardwareConfigJson(config, plannerParams = null) {
   return JSON.stringify(
     {
       exportedAt: new Date().toISOString(),
-      note: 'A* Robot Planner Hardware Configuration (Phase 4). Verify all physical wiring before flashing.',
-      hardware: config,
-      simulationParametersProvisional: plannerParams
+      note: 'A* Robot Planner Hardware Configuration. Verify all physical wiring before flashing. Credentials are never exported.',
+      hardware: stripSensitiveFields(config),
+      simulationParametersProvisional: stripSensitiveFields(plannerParams)
     },
     null,
     2

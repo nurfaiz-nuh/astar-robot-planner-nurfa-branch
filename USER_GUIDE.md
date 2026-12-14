@@ -42,6 +42,7 @@ Switch between the nine workspaces via the left navigation sidebar (collapsible 
 6. **Monitor (`Alt+6`):**
    - Connect via `Hubungkan Web Serial` (Chromium over HTTPS/`localhost`) or test Serial Protocol v1 offline via `Mock (Offline)`.
    - Motor outputs remain disarmed by default on connection; use explicit `ARM`, `DISARM`, `E-STOP`, `GO`, and `Clear Fault` controls.
+   - Switch **Transport** to **MQTT Wireless (WSS)** to connect an ESP32 robot through EMQX Cloud Serverless (`wss://y0a61260.ala.asia-southeast1.emqxsl.com:8084/mqtt`), enter session credentials (memory-only, never persisted), monitor broker/auth/subscription/ACK/latency diagnostics, and send validated A\* routes with **Transfer A\* Mission**, or select **Mock MQTT (Offline)** to test the wireless protocol without a live broker.
    - Use **Manual Serial Log Fallback** to paste `LOG,t,x,y,yaw,depan` or `x,y` rows to overlay recorded paths on the arena canvas and compute Cross-Track Error.
 7. **Projects (`Alt+7`):**
    - Save scenarios locally in browser **IndexedDB** (`Simpan ke IndexedDB` or `Ctrl+S`), create new scenarios, duplicate, rename, delete (with confirmation dialog), export/import versioned JSON (`v1.0.0`, with automatic legacy `0.9.x` migration), and compare saved scenarios side by side.

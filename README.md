@@ -20,9 +20,9 @@ Built with **Vanilla HTML, CSS, and JavaScript ES Modules** — no frontend fram
   - Hardware Abstraction Layer (HAL) architecture separating platform-independent robotics core logic from MCU platform adapters, board profiles, and modular component drivers.
   - 11-point compatibility validator checking MCU support, pin conflicts, pin capabilities, PWM/timer/interrupt resources, I2C/UART peripherals, voltage-level compatibility (`5V ↔ 3.3V`), SRAM/Flash estimates, and library dependencies (`PASS` / `WARNING` / `BLOCKED`).
   - Validated `.ino` firmware generation with build instructions for `arduino-cli`.
-- **Serial Monitoring & Safety Controls (`Monitor`)**
-  - Compact versioned serial protocol (`v1`) over the browser Web Serial API (where supported), with an offline Mock transport for testing without hardware and a manual serial log importer with canvas overlay and CTE calculation.
-  - Explicit safety states: motor outputs disarmed by default, `ARM` / `DISARM` / `E-STOP` / `GO` / `CLEAR_FAULT` commands, communication timeout handling, and safe stop on disconnect.
+- **Serial & MQTT Wireless Monitoring (`Monitor`)**
+  - Dual transport architecture: USB Web Serial API (Arduino AVR & ESP32) and **MQTT Wireless over Secure WebSocket (WSS)** via EMQX Cloud Serverless (ESP32 family only, using locally vendored MQTT.js `5.10.4` with memory-only session credentials), plus offline Mock transports and manual serial log import.
+  - Versioned command/telemetry protocols (`v1`) with explicit safety states: motor outputs disarmed by default, `ARM` / `DISARM` / `E-STOP` / `GO` / `CLEAR_FAULT`, chunked A\* mission transfer with checksum verification, communication timeout handling, and safe stop on disconnect.
 - **Project Persistence & Reporting (`Projects`, `Reports`)**
   - Browser-local project storage powered by **IndexedDB** with a versioned JSON schema (`1.0.0`), import validation, legacy schema migration, and cross-scenario comparison.
   - Selective 15-section engineering report generator with live A4 preview, standalone HTML download, native Print-to-PDF export, metadata-rich CSV exports, and explicit data provenance tags (`PLANNED`, `SIMULATED`, `MOCK`, `PHYSICAL: NOT TESTED`).
@@ -34,7 +34,7 @@ Built with **Vanilla HTML, CSS, and JavaScript ES Modules** — no frontend fram
 | MCU Family | Supported Boards / Targets | Core / Framework | Notes |
 |---|---|---|---|
 | **Arduino AVR** | Arduino Nano Classic (`ATmega328P`, New & Old Bootloader) | `arduino:avr` | `PROGMEM` waypoint storage, compact SRAM profile |
-| **Espressif ESP32** | `ESP32`, `ESP32-S2`, `ESP32-S3`, `ESP32-C3`, `ESP32-C6` | `esp32:esp32` | Variant-aware GPIO, LEDC PWM, I2C, and connectivity checks |
+| **Espressif ESP32** | `ESP32`, `ESP32-S2`, `ESP32-S3`, `ESP32-C3`, `ESP32-C6` | `esp32:esp32` | Variant-aware GPIO, LEDC PWM, I2C, USB Serial, and MQTT over TLS (`WiFiClientSecure` + `PubSubClient`) |
 | **Future Extensions** | `STM32`, `RP2040` | Extension hooks | Modular board & component registries without core rewrites |
 
 > **Hardware Verification Notice:** Default robot dimensions (`12 × 14 cm`), wheel geometry (`r = 3.25 cm`, `L = 13 cm`), pin mappings, and motion limits are provisional configurable simulation assumptions until measured and verified on physical hardware. Generated firmware and simulated trajectories are never labeled as physical hardware measurements.
@@ -92,7 +92,7 @@ Open `http://127.0.0.1:4173/index.html` in your browser.
 
 ## Running Tests
 
-Run the full automated regression suite (37 tests across planning, simulation, hardware/protocol, and data/reporting):
+Run the full automated regression suite (45 tests across planning, simulation, hardware/serial, MQTT wireless/protocol, and data/reporting):
 
 ```bash
 npm test
@@ -101,16 +101,18 @@ npm test
 Run individual test suites:
 
 ```bash
-npm run test:planning      # A* pathfinding, waypoints, and trajectory profiles (9 tests)
-npm run test:simulation    # Differential drive kinematics and collision detection (10 tests)
-npm run test:hardware      # Board/component registries, validator, firmware gen, protocol v1 (12 tests)
-npm run test:data          # Project schema, storage, CSV exports, reports, deployment checks (6 tests)
+npm run test:planning       # A* pathfinding, waypoints, and trajectory profiles (9 tests)
+npm run test:simulation     # Differential drive kinematics and collision detection (10 tests)
+npm run test:hardware       # Board/component registries, validator, firmware gen, serial protocol (12 tests)
+npm run test:mqtt           # MQTT topics, protocol v1, mock transport, security & ESP32 TLS firmware (8 tests)
+npm run test:data           # Project schema, storage, CSV exports, reports, deployment checks (6 tests)
 ```
 
-Optional firmware compilation check (requires `arduino-cli` on `PATH` or `ARDUINO_CLI` environment variable):
+Optional firmware compilation checks (requires `arduino-cli` on `PATH` or `ARDUINO_CLI` environment variable; MQTT check also requires `PubSubClient >= 2.8`):
 
 ```bash
 npm run test:firmware
+npm run test:firmware:mqtt
 ```
 
 ---
@@ -118,4 +120,10 @@ npm run test:firmware
 ## Documentation
 
 - [USER_GUIDE.md](./USER_GUIDE.md) — Workspace walkthrough, controls, keyboard shortcuts, and safety practices
+- [DEPLOYMENT.md](./DEPLOYMENT.md) — Static hosting and GitHub Pages deployment guide
+- [MQTT_ARCHITECTURE.md](./MQTT_ARCHITECTURE.md) — Multi-transport MQTT wireless architecture
+- [MQTT_CONFIGURATION_GUIDE.md](./MQTT_CONFIGURATION_GUIDE.md) — EMQX Cloud Serverless & ESP32 TLS setup
+- [MQTT_PROTOCOL_V1.md](./MQTT_PROTOCOL_V1.md) — Versioned MQTT topic namespace and payload specification
+- [MQTT_SECURITY.md](./MQTT_SECURITY.md) — TLS CA pinning, memory-only credentials, and local hardware safety
+- [MQTT_VALIDATION_REPORT.md](./MQTT_VALIDATION_REPORT.md) — Verification matrix and toolchain compilation report
 - [DEPLOYMENT.md](./DEPLOYMENT.md) — Static hosting setup and GitHub Pages deployment guide

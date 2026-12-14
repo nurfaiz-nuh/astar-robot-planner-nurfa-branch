@@ -1,0 +1,7 @@
+Package: mqtt (MQTT.js browser ESM bundle)
+Version: 5.10.4 (pinned)
+Source: npm registry tarball mqtt-5.10.4.tgz (dist/mqtt.esm.js)
+Shasum: f4dba31c366f0c4b2df2a0a4c499e7035b4d70ff
+License: MIT (see LICENSE.md in this directory)
+Usage: Browser-side MQTT over Secure WebSocket (WSS) transport for A* Robot Planner.
+Note: Vendored locally so GitHub Pages static deployment has zero unpinned runtime CDN dependencies.

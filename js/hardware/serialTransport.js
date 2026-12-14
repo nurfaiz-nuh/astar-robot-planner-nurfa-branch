@@ -1,4 +1,5 @@
 import { encodeCommand, parseProtocolLine } from './telemetryParser.js';
+import { BaseTransportAdapter } from './transportInterface.js';
 
 /**
  * Browser Communication Abstraction (Phase 4).
@@ -16,8 +17,9 @@ export function isWebSerialSupported() {
   return typeof navigator !== 'undefined' && 'serial' in navigator && typeof navigator.serial?.requestPort === 'function';
 }
 
-export class HardwareSerialClient {
+export class HardwareSerialClient extends BaseTransportAdapter {
   constructor(options = {}) {
+    super();
     this.mode = 'offline'; // 'offline' | 'webserial' | 'mock'
     this.connected = false;
     this.baudRate = options.baudRate || 115200;
@@ -35,6 +37,27 @@ export class HardwareSerialClient {
     // Mock device state (strictly labeled as mock, never reported as physical hardware)
     this.mockTimer = null;
     this.mockState = null;
+  }
+
+  connectionState() {
+    return {
+      connected: this.connected,
+      mode: this.mode,
+      baudRate: this.baudRate,
+      lastMessageAt: this.lastRxMs || null
+    };
+  }
+
+  async connect(options = {}) {
+    if (options.mock) {
+      return this.connectMock(options);
+    }
+    if (options.baudRate) this.setBaudRate(options.baudRate);
+    return this.connectWebSerial();
+  }
+
+  async publish(_topic, payload) {
+    return this.sendCommand(String(payload || '').trim());
   }
 
   setBaudRate(baud) {

@@ -270,19 +270,29 @@ const BUILTIN_COMPONENTS = [
     compatibilityStatus: 'unsupported_in_phase4'
   },
   {
-    id: 'comm-mqtt-extension',
-    name: 'MQTT Client (Extension)',
+    id: 'comm-mqtt-esp32',
+    name: 'MQTT over TLS (EMQX Cloud — ESP32 Only)',
     category: 'communication',
-    manufacturerModel: 'PubSubClient / Wi-Fi',
-    interface: 'TCP/IP over Wi-Fi',
+    manufacturerModel: 'WiFiClientSecure + PubSubClient (>= 2.8)',
+    interface: 'MQTT 3.1.1 over TLS (Port 8883) + Local USB Serial Fallback',
     supportedFamilies: ['esp32'],
-    voltage: { minV: 3.3, maxV: 3.3, logicV: 3.3 },
+    voltage: { minV: 3.3, maxV: 3.3, logicV: 3.3, note: 'Menggunakan radio Wi-Fi on-chip ESP32 dan verifikasi CA TLS (tanpa setInsecure()).' },
     pinRequirements: [],
     peripheralRequirements: ['wifi'],
-    libraries: [{ name: 'PubSubClient', required: true }],
-    configSchema: {},
-    driverStatus: 'extension_interface',
-    compatibilityStatus: 'unsupported_in_phase4'
+    libraries: [
+      { name: 'WiFi (ESP32 Built-in)', required: true },
+      { name: 'WiFiClientSecure (ESP32 Built-in)', required: true },
+      { name: 'PubSubClient (>= 2.8)', required: true }
+    ],
+    configSchema: {
+      brokerHost: 'y0a61260.ala.asia-southeast1.emqxsl.com',
+      tlsPort: 8883,
+      robotId: '001',
+      protocolVersion: '1.0',
+      keepaliveSec: 20
+    },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_driver'
   }
 ];
 

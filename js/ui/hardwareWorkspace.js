@@ -10,6 +10,8 @@ import {
 } from '../hardware/configurationManager.js';
 import { generateMultiMcuFirmware } from '../hardware/firmwareGenerator.js';
 import { HardwareSerialClient, isWebSerialSupported } from '../hardware/serialTransport.js';
+import { MockMqttTransport, MqttWirelessTransport } from '../hardware/mqttTransport.js';
+import { buildMqttTopics } from '../hardware/mqttProtocol.js';
 import { downloadTextFile } from '../export/reportGenerator.js';
 import { showToast } from './controls.js';
 
@@ -26,12 +28,23 @@ export class HardwareWorkspaceController {
     this.consoleLines = [];
     this.latestId = null;
     this.latestTelemetry = null;
+    this.latestAck = null;
+    this.latestMqttStatus = null;
+    this.activeTransportKind = 'serial'; // 'serial' | 'mqtt' | 'mqtt_mock'
     this.connectionState = { connected: false, mode: 'offline', baudRate: 115200 };
 
     this.serialClient = new HardwareSerialClient({
       baudRate: this.config.safety.baudRate,
       timeoutMs: this.config.safety.commTimeoutMs,
       onEvent: (evt) => this.#handleSerialEvent(evt)
+    });
+
+    this.mqttClient = new MqttWirelessTransport({
+      onEvent: (evt) => this.#handleMqttEvent(evt)
+    });
+
+    this.mockMqttClient = new MockMqttTransport({
+      onEvent: (evt) => this.#handleMqttEvent(evt)
     });
 
     this.#initSelectors();
@@ -218,6 +231,8 @@ export class HardwareWorkspaceController {
     });
 
     $('btn-hw-webserial').addEventListener('click', async () => {
+      await this.#disconnectAllTransports({ silent: true });
+      this.activeTransportKind = 'serial';
       this.serialClient.setBaudRate(Number($('hw-baud').value) || 115200);
       const res = await this.serialClient.connectWebSerial();
       if (!res.ok) {
@@ -225,7 +240,9 @@ export class HardwareWorkspaceController {
       }
     });
 
-    $('btn-hw-mock').addEventListener('click', () => {
+    $('btn-hw-mock').addEventListener('click', async () => {
+      await this.#disconnectAllTransports({ silent: true });
+      this.activeTransportKind = 'serial';
       const board = getBoardById(this.config.boardId);
       const ctx = this.getPlanContext();
       this.serialClient.setBaudRate(Number($('hw-baud').value) || 115200);
@@ -239,15 +256,108 @@ export class HardwareWorkspaceController {
     });
 
     $('btn-hw-disconnect').addEventListener('click', async () => {
-      await this.serialClient.disconnect();
+      await this.#disconnectAllTransports();
+    });
+
+    // Transport mode switcher (USB Serial | MQTT Wireless | Mock | Offline)
+    const modeSel = $('hw-transport-mode');
+    if (modeSel) {
+      modeSel.addEventListener('change', async (e) => {
+        const mode = e.target.value;
+        const serialPanel = $('monitor-serial-controls');
+        const mqttPanel = $('monitor-mqtt-panel');
+        if (mode === 'mqtt') {
+          if (serialPanel) serialPanel.hidden = true;
+          if (mqttPanel) mqttPanel.hidden = false;
+        } else if (mode === 'offline') {
+          await this.#disconnectAllTransports();
+          if (serialPanel) serialPanel.hidden = false;
+          if (mqttPanel) mqttPanel.hidden = true;
+        } else {
+          if (serialPanel) serialPanel.hidden = false;
+          if (mqttPanel) mqttPanel.hidden = true;
+          if (mode === 'mock' && !this.connectionState.connected) {
+            $('btn-hw-mock')?.click();
+          }
+        }
+        this.#renderConnectionAndTelemetry();
+      });
+    }
+
+    // MQTT Wireless controls (never auto-connect; credentials stay in memory only)
+    $('btn-mqtt-connect')?.addEventListener('click', async () => {
+      await this.#disconnectAllTransports({ silent: true });
+      this.activeTransportKind = 'mqtt';
+      const host = $('mqtt-host')?.value?.trim();
+      const port = Number($('mqtt-port')?.value) || 8084;
+      const path = $('mqtt-path')?.value?.trim() || '/mqtt';
+      const robotId = $('mqtt-robot-id')?.value?.trim() || '001';
+      const username = $('mqtt-username')?.value?.trim() || '';
+      const password = $('mqtt-password')?.value || '';
+
+      const res = await this.mqttClient.connect({ host, port, path, robotId, username, password });
+      if (!res.ok) {
+        showToast(this.toastRegion, { message: res.error, tone: 'error' });
+      } else {
+        showToast(this.toastRegion, { message: `Terhubung ke MQTT WSS (${host}) untuk robot ${robotId}. Motor tetap disarmed.` });
+      }
+      this.#renderConnectionAndTelemetry();
+    });
+
+    $('btn-mqtt-mock')?.addEventListener('click', async () => {
+      await this.#disconnectAllTransports({ silent: true });
+      this.activeTransportKind = 'mqtt_mock';
+      const board = getBoardById(this.config.boardId);
+      const ctx = this.getPlanContext();
+      const robotId = $('mqtt-robot-id')?.value?.trim() || '001';
+      await this.mockMqttClient.connect({
+        robotId,
+        boardId: board && board.family === 'esp32' ? board.id : 'esp32-devkit',
+        mcu: board && board.family === 'esp32' ? board.mcu : 'ESP32',
+        startX: ctx.start.x,
+        startY: ctx.start.y,
+        startYaw: [0, 90, 180, -90][ctx.startHeading] ?? 0
+      });
+      this.#renderConnectionAndTelemetry();
+    });
+
+    $('btn-mqtt-disconnect')?.addEventListener('click', async () => {
+      await this.#disconnectAllTransports();
+      const pwdEl = $('mqtt-password');
+      if (pwdEl) pwdEl.value = '';
+    });
+
+    $('btn-mqtt-transfer-mission')?.addEventListener('click', async () => {
+      const ctx = this.getPlanContext();
+      if (!ctx.planResult || !ctx.planResult.wp || ctx.planResult.wp.length < 2) {
+        showToast(this.toastRegion, { message: 'Belum ada jalur A* aktif untuk dikirim.', tone: 'warning' });
+        return;
+      }
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter) return;
+      const res = await adapter.transferMission({
+        waypoints: ctx.planResult.wp,
+        startPose: {
+          x: ctx.start.x,
+          y: ctx.start.y,
+          yawDeg: [0, 90, 180, -90][ctx.startHeading] ?? 0
+        }
+      });
+      if (res.ok) {
+        showToast(this.toastRegion, {
+          message: `Misi ${res.missionId} (${res.totalWaypoints} waypoint, ${res.totalChunks} chunk) terkirim. Kirim ARM lalu GO secara eksplisit.`
+        });
+      } else {
+        showToast(this.toastRegion, { message: `Transfer misi ditolak: ${res.error}`, tone: 'error' });
+      }
     });
 
     // Explicit Safety & Motion Commands (never triggered automatically)
-    $('btn-hw-arm').addEventListener('click', () => this.serialClient.sendCommand('ARM'));
-    $('btn-hw-disarm').addEventListener('click', () => this.serialClient.sendCommand('DISARM'));
-    $('btn-hw-estop').addEventListener('click', () => this.serialClient.sendCommand('STOP'));
-    $('btn-hw-go').addEventListener('click', () => this.serialClient.sendCommand('GO'));
-    $('btn-hw-clear-fault').addEventListener('click', () => this.serialClient.sendCommand('CLEAR_FAULT'));
+    $('btn-hw-arm').addEventListener('click', () => this.#sendActiveCommand('ARM'));
+    $('btn-hw-disarm').addEventListener('click', () => this.#sendActiveCommand('DISARM'));
+    $('btn-hw-estop').addEventListener('click', () => this.#sendActiveCommand(this.#isMqttActive() ? 'E-STOP' : 'STOP'));
+    $('btn-hw-go').addEventListener('click', () => this.#sendActiveCommand('GO'));
+    $('btn-hw-clear-fault').addEventListener('click', () => this.#sendActiveCommand('CLEAR_FAULT'));
   }
 
   handleGenerateFirmware(triggerDownload = true) {
@@ -373,6 +483,76 @@ export class HardwareWorkspaceController {
     }
   }
 
+  #isMqttActive() {
+    return this.activeTransportKind === 'mqtt' || this.activeTransportKind === 'mqtt_mock';
+  }
+
+  #getActiveMqttAdapter() {
+    if (this.activeTransportKind === 'mqtt' && this.mqttClient.connected) return this.mqttClient;
+    if (this.activeTransportKind === 'mqtt_mock' && this.mockMqttClient.connected) return this.mockMqttClient;
+    return null;
+  }
+
+  async #disconnectAllTransports({ silent = false } = {}) {
+    await this.serialClient.disconnect();
+    await this.mqttClient.disconnect({ clearCredentials: true, sendSafeDisarm: true, silent });
+    await this.mockMqttClient.disconnect({ silent });
+    this.latestTelemetry = null;
+    this.latestAck = null;
+    this.latestMqttStatus = null;
+    this.connectionState = { connected: false, mode: 'offline', baudRate: this.serialClient.baudRate };
+    if (!silent) this.#renderConnectionAndTelemetry();
+  }
+
+  async #sendActiveCommand(cmd) {
+    if (this.activeTransportKind === 'mqtt' && this.mqttClient.connected) {
+      return this.mqttClient.sendCommand(cmd);
+    }
+    if (this.activeTransportKind === 'mqtt_mock' && this.mockMqttClient.connected) {
+      return this.mockMqttClient.sendCommand(cmd);
+    }
+    return this.serialClient.sendCommand(cmd);
+  }
+
+  #handleMqttEvent(evt) {
+    if (evt.type === 'connection') {
+      this.connectionState = {
+        connected: evt.connected,
+        mode: evt.mode,
+        baudRate: null,
+        mqttState: evt.state || null
+      };
+      if (!evt.connected) {
+        this.latestTelemetry = null;
+      }
+      this.#appendConsole(`[MQTT] ${evt.message || (evt.connected ? 'Connected' : 'Disconnected')}`);
+    } else if (evt.type === 'tx') {
+      this.#appendConsole(`MQTT TX [${evt.topic}] > ${evt.raw}`);
+    } else if (evt.type === 'rx') {
+      if (evt.parsed?.type === 'id') {
+        this.latestId = evt.parsed;
+      } else if (evt.parsed?.type === 'telemetry') {
+        this.latestTelemetry = evt.parsed;
+      }
+      this.#appendConsole(`MQTT RX [${evt.topic}] < ${evt.raw}`);
+    } else if (evt.type === 'ack') {
+      this.latestAck = evt.parsed;
+      const latStr = Number.isFinite(evt.latencyMs) ? ` (${evt.latencyMs} ms)` : '';
+      this.#appendConsole(`MQTT ACK [${evt.parsed.cmdId}] ${evt.parsed.ok ? 'OK' : 'REJECTED'}: ${evt.parsed.code}${latStr}`);
+    } else if (evt.type === 'status') {
+      this.latestMqttStatus = evt.parsed;
+      const staleNote = evt.parsed.stale ? ' [STALE RETAINED]' : '';
+      this.#appendConsole(`MQTT STATUS [${evt.topic}] ${evt.parsed.state}${staleNote}`);
+    } else if (evt.type === 'reconnect') {
+      this.#appendConsole(`[MQTT RECONNECT] ${evt.message}`);
+    } else if (evt.type === 'device_event') {
+      this.#appendConsole(`MQTT EVENT [${evt.topic}] ${evt.raw}`);
+    } else if (evt.type === 'error') {
+      this.#appendConsole(`[MQTT ERR] ${evt.message}`);
+    }
+    this.#renderConnectionAndTelemetry();
+  }
+
   #handleSerialEvent(evt) {
     if (evt.type === 'connection') {
       this.connectionState = { connected: evt.connected, mode: evt.mode, baudRate: evt.baudRate };
@@ -407,7 +587,13 @@ export class HardwareWorkspaceController {
 
   #renderConnectionAndTelemetry() {
     const conn = this.connectionState.connected;
+    const mode = this.connectionState.mode;
+    const isMqttConn = conn && (mode === 'mqtt' || mode === 'mqtt_mock');
+    const isMock = mode === 'mock' || mode === 'mqtt_mock';
+
     $('btn-hw-disconnect').disabled = !conn;
+    if ($('btn-mqtt-disconnect')) $('btn-mqtt-disconnect').disabled = !isMqttConn;
+    if ($('btn-mqtt-transfer-mission')) $('btn-mqtt-transfer-mission').disabled = !isMqttConn;
     $('btn-hw-arm').disabled = !conn;
     $('btn-hw-disarm').disabled = !conn;
     $('btn-hw-estop').disabled = !conn;
@@ -415,11 +601,15 @@ export class HardwareWorkspaceController {
     $('btn-hw-clear-fault').disabled = !conn;
 
     const badge = $('hw-conn-status');
-    const connLabel = conn
-      ? `${this.connectionState.mode === 'mock' ? 'MOCK (Offline)' : 'Web Serial'} @ ${this.connectionState.baudRate}`
-      : 'Offline';
+    let connLabel = 'Offline';
+    if (conn) {
+      if (mode === 'mqtt') connLabel = 'MQTT WSS (Live)';
+      else if (mode === 'mqtt_mock') connLabel = 'MQTT MOCK (Offline)';
+      else if (mode === 'mock') connLabel = `MOCK (Offline) @ ${this.connectionState.baudRate}`;
+      else connLabel = `Web Serial @ ${this.connectionState.baudRate}`;
+    }
     badge.textContent = connLabel;
-    badge.dataset.state = conn ? (this.connectionState.mode === 'mock' ? 'warning' : 'ok') : 'idle';
+    badge.dataset.state = conn ? (isMock ? 'warning' : 'ok') : 'idle';
 
     // Sync topbar connection pill & monitor source provenance badge
     const topConn = $('topbar-conn-chip');
@@ -427,7 +617,7 @@ export class HardwareWorkspaceController {
     if (topConn && topConnText) {
       topConn.dataset.state = badge.dataset.state;
       topConnText.textContent = conn
-        ? (this.connectionState.mode === 'mock' ? 'MOCK' : 'Web Serial')
+        ? (mode === 'mqtt' ? 'MQTT WSS' : (isMock ? 'MOCK' : 'Web Serial'))
         : 'Offline';
     }
 
@@ -436,9 +626,12 @@ export class HardwareWorkspaceController {
       if (!conn) {
         srcBadge.dataset.source = 'untested';
         srcBadge.textContent = 'DISCONNECTED';
-      } else if (this.connectionState.mode === 'mock') {
+      } else if (isMock) {
         srcBadge.dataset.source = 'mock';
-        srcBadge.textContent = 'DATA: MOCK (OFFLINE)';
+        srcBadge.textContent = mode === 'mqtt_mock' ? 'DATA: MOCK MQTT' : 'DATA: MOCK (OFFLINE)';
+      } else if (mode === 'mqtt') {
+        srcBadge.dataset.source = 'planned';
+        srcBadge.textContent = 'MQTT WIRELESS LIVE';
       } else {
         srcBadge.dataset.source = 'planned';
         srcBadge.textContent = 'WEB SERIAL LIVE';
@@ -448,6 +641,35 @@ export class HardwareWorkspaceController {
     const offlineBanner = $('monitor-offline-banner');
     if (offlineBanner) {
       offlineBanner.hidden = conn;
+    }
+
+    // Update MQTT diagnostics table
+    const mqttDiag = $('mqtt-diagnostics-body');
+    if (mqttDiag) {
+      const adapter = this.activeTransportKind === 'mqtt_mock' ? this.mockMqttClient : this.mqttClient;
+      const st = adapter.connectionState();
+      const robotIdInput = $('mqtt-robot-id')?.value?.trim() || st.robotId || '001';
+      let topicsPreview = `astar/robot/${robotIdInput}/{telemetry,status,ack,event}`;
+      try {
+        const t = buildMqttTopics(robotIdInput);
+        topicsPreview = `${t.base}/{telemetry,status,ack,event}`;
+      } catch { /* keep fallback */ }
+
+      const ackSummary = this.latestAck
+        ? `${this.latestAck.cmd} (${this.latestAck.cmdId}) -> ${this.latestAck.code}${st.lastLatencyMs != null ? ` · ${st.lastLatencyMs} ms` : ''}`
+        : '--';
+      const lastMsgStr = st.lastMessageAt ? new Date(st.lastMessageAt).toLocaleTimeString() : '--';
+      const reconnStr = st.reconnecting
+        ? `Reconnecting (#${st.reconnectAttempts}, ${(st.nextReconnectDelayMs / 1000).toFixed(0)}s)`
+        : (st.connected ? 'Stable' : 'Idle');
+      const staleStr = st.deviceStatusStale ? ' (STALE RETAINED)' : '';
+
+      mqttDiag.innerHTML = `
+        <tr><th>Broker / Auth</th><td>${st.connected ? `Connected (${st.host})` : 'Disconnected'} · auth=${st.authState}${staleStr}</td></tr>
+        <tr><th>Subscription / Topics</th><td>${st.subscriptionState} · ${topicsPreview}</td></tr>
+        <tr><th>Last ACK / Latency</th><td>${ackSummary}</td></tr>
+        <tr><th>Last Message / Reconnect</th><td>${lastMsgStr} · ${reconnStr}</td></tr>
+      `;
     }
 
     if (typeof this.onStateChange === 'function') {
@@ -462,27 +684,37 @@ export class HardwareWorkspaceController {
     if (!this.latestTelemetry) {
       body.innerHTML = `
         <tr><th>Identitas Board</th><td>${idStr}</td></tr>
-        <tr><th>Telemetri</th><td>Menunggu frame V1,TEL…</td></tr>
+        <tr><th>Telemetri</th><td>Menunggu frame telemetri…</td></tr>
       `;
       return;
     }
 
     const t = this.latestTelemetry;
+    const frontStr = Number.isFinite(t.frontCm) ? `${t.frontCm.toFixed(1)} cm` : 'N/A';
+    const encStr = (Number.isFinite(t.encLeftTicks) && Number.isFinite(t.encRightTicks))
+      ? `L=${t.encLeftTicks} / R=${t.encRightTicks}`
+      : 'Not reported';
+    const imuStr = typeof t.imuOk === 'boolean' ? (t.imuOk ? 'OK' : 'FAULT') : 'Not reported';
+    const srcLabel = t.dataSource || (isMock ? 'mock' : 'serial');
+
     body.innerHTML = `
-      <tr><th>Identitas Board</th><td>${idStr}</td></tr>
-      <tr><th>Pose &amp; Ultrasonic</th><td>(${t.xCm.toFixed(1)}, ${t.yCm.toFixed(1)}) cm | θ=${t.yawDeg.toFixed(1)}° | Front=${t.frontCm.toFixed(1)} cm</td></tr>
-      <tr><th>Motor PWM (L / R)</th><td>${t.lPwm} / ${t.rPwm}</td></tr>
-      <tr><th>State / Safety</th><td>${t.navState} | Armed=${t.armed ? 'YES' : 'NO'} | Fault=${t.fault}</td></tr>
+      <tr><th>Identitas Board</th><td>${idStr} · Source: ${srcLabel}</td></tr>
+      <tr><th>Pose &amp; Ultrasonic</th><td>(${t.xCm.toFixed(1)}, ${t.yCm.toFixed(1)}) cm | θ=${t.yawDeg.toFixed(1)}° | Front=${frontStr}</td></tr>
+      <tr><th>Motor PWM (L / R)</th><td>${t.lPwm} / ${t.rPwm} | Enc: ${encStr} | IMU: ${imuStr}</td></tr>
+      <tr><th>State / Safety</th><td>${t.navState} | Armed=${t.armed ? 'YES' : 'NO'} | Fault=${t.fault}${t.missionId ? ` | Mission=${t.missionId}` : ''}</td></tr>
     `;
   }
 
   getDiagnostics() {
+    const activeMqtt = this.#getActiveMqttAdapter();
     return {
       config: this.config,
       validation: this.lastValidation,
       connection: this.connectionState,
+      mqtt: activeMqtt ? activeMqtt.connectionState() : null,
       latestId: this.latestId,
       latestTelemetry: this.latestTelemetry,
+      latestAck: this.latestAck,
       lastGeneratedOk: this.lastGenerated ? this.lastGenerated.ok : null
     };
   }

@@ -681,14 +681,14 @@
         </section>
 
         <!-- ===============================================================
-             WORKSPACE 6: MONITOR (SERIAL, SAFETY & TELEMETRY)
+             WORKSPACE 6: MONITOR (SERIAL, MQTT WIRELESS, SAFETY & TELEMETRY)
              =============================================================== -->
-        <section id="view-monitor" class="page-workspace" aria-label="Serial Monitor & Telemetry Workspace" hidden>
+        <section id="view-monitor" class="page-workspace" aria-label="Monitor & Telemetry Workspace" hidden>
           <div class="page-container">
             <div class="page-header">
               <div>
-                <h2 class="page-title">Serial monitor &amp; telemetry</h2>
-                <p class="page-desc">Komunikasi Web Serial API / Mock Offline protokol v1, kontrol keselamatan eksplisit (ARM/DISARM/E-STOP), dan impor log manual.</p>
+                <h2 class="page-title">Hardware monitor &amp; wireless telemetry</h2>
+                <p class="page-desc">Komunikasi USB Web Serial (AVR/ESP32), MQTT Wireless over WSS (EMQX Cloud — ESP32), Mock Offline, kontrol keselamatan eksplisit, dan impor log manual.</p>
               </div>
               <div class="action-row">
                 <span id="hw-conn-status" class="status-pill" data-state="idle">Offline</span>
@@ -698,10 +698,23 @@
 
             <div class="surface-panel">
               <div class="surface-panel-header">
-                <h3 class="panel-title">Koneksi &amp; kontrol keselamatan motor</h3>
-                <span class="panel-subtitle">Output motor selalu nonaktif secara default saat koneksi dibuka.</span>
+                <div>
+                  <h3 class="panel-title">Mode transport &amp; kontrol keselamatan motor</h3>
+                  <span class="panel-subtitle">Output motor selalu nonaktif secara default saat koneksi dibuka.</span>
+                </div>
+                <label class="inline-control" for="hw-transport-mode">
+                  <span>Transport</span>
+                  <select id="hw-transport-mode" class="select-control" aria-label="Mode transport komunikasi">
+                    <option value="serial" selected>USB Serial</option>
+                    <option value="mqtt">MQTT Wireless (WSS)</option>
+                    <option value="mock">Mock (Offline)</option>
+                    <option value="offline">Offline</option>
+                  </select>
+                </label>
               </div>
-              <div class="action-row">
+
+              <!-- USB Serial / Mock Controls -->
+              <div id="monitor-serial-controls" class="action-row">
                 <label class="inline-control" for="hw-baud">
                   <span>Baud</span>
                   <select id="hw-baud" class="select-control mono" aria-label="Baud rate">
@@ -713,7 +726,56 @@
                 <button type="button" class="btn btn-primary" id="btn-hw-webserial">Hubungkan Web Serial</button>
                 <button type="button" class="btn" id="btn-hw-mock">Mock (Offline)</button>
                 <button type="button" class="btn btn-ghost" id="btn-hw-disconnect" disabled>Disconnect</button>
-                <span class="tool-divider" aria-hidden="true"></span>
+              </div>
+
+              <!-- MQTT Wireless (EMQX Cloud WSS) Controls -->
+              <div id="monitor-mqtt-panel" class="panel-section" hidden>
+                <div class="param-grid-3">
+                  <div class="field-group">
+                    <label class="field-label" for="mqtt-host">Broker Hostname (WSS)</label>
+                    <input type="text" id="mqtt-host" class="input-control mono" value="y0a61260.ala.asia-southeast1.emqxsl.com" autocomplete="off">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mqtt-port">WSS Port / Path</label>
+                    <div class="action-row" style="gap: var(--space-2);">
+                      <input type="number" id="mqtt-port" class="input-control mono" value="8084" min="1" max="65535" style="max-width: 96px;">
+                      <input type="text" id="mqtt-path" class="input-control mono" value="/mqtt" autocomplete="off">
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mqtt-robot-id">Robot ID (Namespace)</label>
+                    <input type="text" id="mqtt-robot-id" class="input-control mono" value="001" maxlength="24" autocomplete="off">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mqtt-username">MQTT Username</label>
+                    <input type="text" id="mqtt-username" class="input-control mono" value="astar_web_01" autocomplete="off">
+                  </div>
+                  <div class="field-group">
+                    <label class="field-label" for="mqtt-password">MQTT Password (Memory-Only)</label>
+                    <input type="password" id="mqtt-password" class="input-control mono" placeholder="Masukkan password sesi…" autocomplete="off">
+                  </div>
+                  <div class="field-group" style="justify-content: flex-end;">
+                    <span class="panel-subtitle">Password hanya di RAM browser, tidak pernah disimpan ke IndexedDB, JSON, atau laporan.</span>
+                  </div>
+                </div>
+                <div class="action-row">
+                  <button type="button" class="btn btn-primary" id="btn-mqtt-connect">Connect MQTT (WSS)</button>
+                  <button type="button" class="btn" id="btn-mqtt-mock">Mock MQTT (Offline)</button>
+                  <button type="button" class="btn btn-ghost" id="btn-mqtt-disconnect" disabled>Disconnect MQTT</button>
+                  <button type="button" class="btn" id="btn-mqtt-transfer-mission" disabled>Transfer A* Mission</button>
+                </div>
+                <table class="kinematics-table">
+                  <tbody id="mqtt-diagnostics-body">
+                    <tr><th>Broker / Auth</th><td>Disconnected · unauthenticated</td></tr>
+                    <tr><th>Subscription / Topics</th><td>unsubscribed · astar/robot/001/{telemetry,status,ack,event}</td></tr>
+                    <tr><th>Last ACK / Latency</th><td>--</td></tr>
+                    <tr><th>Last Message / Reconnect</th><td>--</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Shared Explicit Safety & Motion Commands -->
+              <div class="action-row">
                 <button type="button" class="btn" id="btn-hw-arm" disabled>ARM</button>
                 <button type="button" class="btn" id="btn-hw-disarm" disabled>DISARM</button>
                 <button type="button" class="btn btn-danger" id="btn-hw-estop" disabled>E-STOP</button>
@@ -721,7 +783,7 @@
                 <button type="button" class="btn btn-ghost" id="btn-hw-clear-fault" disabled>Clear Fault</button>
               </div>
               <div id="monitor-offline-banner" class="notice-box">
-                <span>Status saat ini <strong>Disconnected (Offline)</strong>. Tidak ada data sensor langsung yang dikarang. Hubungkan perangkat via Web Serial atau aktifkan <strong>Mock (Offline)</strong> untuk uji protokol.</span>
+                <span>Status saat ini <strong>Disconnected (Offline)</strong>. Tidak ada data sensor langsung yang dikarang. Hubungkan perangkat via Web Serial, MQTT Wireless (ESP32), atau aktifkan <strong>Mock (Offline)</strong> untuk uji protokol.</span>
               </div>
             </div>
 
