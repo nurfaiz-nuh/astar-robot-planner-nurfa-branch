@@ -796,8 +796,24 @@
               </div>
 
               <div class="surface-panel">
-                <h3 class="panel-title">Serial console (TX / RX)</h3>
-                <pre id="hw-serial-console" class="code-output code-output-tall">Serial console siap (Offline). Motor tidak pernah dijalankan otomatis saat koneksi.</pre>
+                <div class="surface-panel-header">
+                  <div>
+                    <h3 class="panel-title">Troubleshoot console (TX / RX)</h3>
+                    <span class="panel-subtitle">Seret sudut kanan bawah untuk mengubah tinggi konsol.</span>
+                  </div>
+                  <div class="action-row" style="gap: 6px;">
+                    <select id="hw-console-filter" class="select-control" aria-label="Filter log troubleshoot">
+                      <option value="all" selected>Semua log</option>
+                      <option value="cmd_ack">Cmd &amp; ACK</option>
+                      <option value="safety_err">Error &amp; Safety</option>
+                      <option value="telemetry">Telemetri</option>
+                    </select>
+                    <button type="button" class="btn btn-sm" id="btn-console-size" title="Perluas atau ringkas tinggi konsol">Perluas</button>
+                    <button type="button" class="btn btn-sm" id="btn-console-copy" title="Salin log troubleshoot lengkap beserta status koneksi">Salin Log</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-console-clear" title="Bersihkan konsol">Bersihkan</button>
+                  </div>
+                </div>
+                <pre id="hw-serial-console" class="code-output code-output-resizable">Console siap (Offline). Motor tidak pernah dijalankan otomatis saat koneksi.</pre>
               </div>
             </div>
 

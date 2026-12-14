@@ -198,8 +198,8 @@ bool initImu() {
   Wire.write(0x00);
   if (Wire.endTransmission() != 0) return false;
   float sum = 0.0f; uint16_t ok = 0;
-  for (uint16_t i = 0; i < 150; i++) { float d = 0.0f; if (readGyroZ(d)) { sum += d; ok++; } delay(2); }
-  if (ok < 80) return false;
+  for (uint16_t i = 0; i < 400; i++) { float d = 0.0f; if (readGyroZ(d)) { sum += d; ok++; } delay(2); }
+  if (ok < 150) return false;
   gGyroBias = sum / (float)ok;
   gLastImuUs = micros();
   gImuOk = true;
@@ -210,7 +210,9 @@ void updateImu() {
   float dps = 0.0f;
   if (!readGyroZ(dps)) { gImuOk = false; return; }
   uint32_t now = micros();
-  gYawDeg += (dps - gGyroBias) * ((float)(now - gLastImuUs) * 1e-6f);
+  float rate = dps - gGyroBias;
+  if (fabsf(rate) < 0.4f) rate = 0.0f;
+  gYawDeg += rate * ((float)(now - gLastImuUs) * 1e-6f);
   gLastImuUs = now;
   while (gYawDeg > 180.0f) gYawDeg -= 360.0f;
   while (gYawDeg <= -180.0f) gYawDeg += 360.0f;
@@ -304,11 +306,11 @@ void pollSerial(uint32_t nowMs) {
 void setup() {
   Serial.begin(BAUD_RATE);
 #if ACTIVE_DRIVER_MODE == DRIVER_MODE_PWM_DIR
-  hal::initPwmPin(PIN_ML_PWM, 20000); hal::initDigitalOut(PIN_ML_IN1); hal::initDigitalOut(PIN_ML_IN2);
-  hal::initPwmPin(PIN_MR_PWM, 20000); hal::initDigitalOut(PIN_MR_IN1); hal::initDigitalOut(PIN_MR_IN2);
+  hal::initPwmPin(PIN_ML_PWM, 1000); hal::initDigitalOut(PIN_ML_IN1); hal::initDigitalOut(PIN_ML_IN2);
+  hal::initPwmPin(PIN_MR_PWM, 1000); hal::initDigitalOut(PIN_MR_IN1); hal::initDigitalOut(PIN_MR_IN2);
 #else
-  hal::initPwmPin(PIN_ML_IN1, 20000); hal::initPwmPin(PIN_ML_IN2, 20000);
-  hal::initPwmPin(PIN_MR_IN1, 20000); hal::initPwmPin(PIN_MR_IN2, 20000);
+  hal::initPwmPin(PIN_ML_IN1, 1000); hal::initPwmPin(PIN_ML_IN2, 1000);
+  hal::initPwmPin(PIN_MR_IN1, 1000); hal::initPwmPin(PIN_MR_IN2, 1000);
 #endif
   setMotors(0, 0); // Motors strictly disabled on boot
   hal::initDigitalOut(PIN_US_TRIG);
@@ -327,7 +329,7 @@ void loop() {
 
   if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
     if (!gImuOk) { safeStop(FAULT_IMU); }
-    else if (COMM_TO_MS > 0 && gLastHostMs > 0 && (nowMs - gLastHostMs) > COMM_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
+    else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
     else if (gFrontCm < STOP_OBS_CM) { safeStop(FAULT_OBSTACLE); }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
@@ -357,7 +359,8 @@ void loop() {
       } else {
         int16_t corr = (int16_t)(3.0f * wrapDeg(gTargetYaw - gYawDeg));
         int16_t base = (MIN_PWM + MAX_PWM) / 2;
-        gLastLPwm = base - corr; gLastRPwm = base + corr;
+        gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
+        gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
         setMotors(gLastLPwm, gLastRPwm);
       }
     }
@@ -460,6 +463,7 @@ const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
 const int16_t MIN_PWM     = ${safety.minPwm ?? 90};
 const int16_t MAX_PWM     = ${safety.maxPwm ?? 200};
 const uint32_t COMM_TO_MS = ${Math.max(5000, Number(safety.commTimeoutMs) || 5000)}UL;
+const uint32_t HOST_CMD_TO_MS = ${Math.max(30000, (Number(safety.commTimeoutMs) || 5000) * 3)}UL;
 const uint32_t BAUD_RATE  = ${safety.baudRate ?? 115200}UL;
 const uint8_t MAX_WAYPOINTS = 48;
 
@@ -567,8 +571,8 @@ bool initImu() {
   Wire.write(0x00);
   if (Wire.endTransmission() != 0) return false;
   float sum = 0.0f; uint16_t ok = 0;
-  for (uint16_t i = 0; i < 150; i++) { float d = 0.0f; if (readGyroZ(d)) { sum += d; ok++; } delay(2); }
-  if (ok < 80) return false;
+  for (uint16_t i = 0; i < 400; i++) { float d = 0.0f; if (readGyroZ(d)) { sum += d; ok++; } delay(2); }
+  if (ok < 150) return false;
   gGyroBias = sum / (float)ok;
   gLastImuUs = micros();
   gImuOk = true;
@@ -579,7 +583,9 @@ void updateImu() {
   float dps = 0.0f;
   if (!readGyroZ(dps)) { gImuOk = false; return; }
   uint32_t now = micros();
-  gYawDeg += (dps - gGyroBias) * ((float)(now - gLastImuUs) * 1e-6f);
+  float rate = dps - gGyroBias;
+  if (fabsf(rate) < 0.4f) rate = 0.0f;
+  gYawDeg += rate * ((float)(now - gLastImuUs) * 1e-6f);
   gLastImuUs = now;
   while (gYawDeg > 180.0f) gYawDeg -= 360.0f;
   while (gYawDeg <= -180.0f) gYawDeg += 360.0f;
@@ -731,6 +737,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   gLastSeq = seq;
   recordCmdId(cmdId);
   gLastHostMs = millis();
+  Serial.print(F("[MQTT RX] ")); Serial.println(cmd);
 
   if (strcmp(cmd, "ID") == 0) {
     publishStatus(true, "id_request");
@@ -844,11 +851,11 @@ void pollLocalSerialEstop() {
 void setup() {
   Serial.begin(BAUD_RATE);
 #if ACTIVE_DRIVER_MODE == DRIVER_MODE_PWM_DIR
-  hal::initPwmPin(PIN_ML_PWM, 20000); hal::initDigitalOut(PIN_ML_IN1); hal::initDigitalOut(PIN_ML_IN2);
-  hal::initPwmPin(PIN_MR_PWM, 20000); hal::initDigitalOut(PIN_MR_IN1); hal::initDigitalOut(PIN_MR_IN2);
+  hal::initPwmPin(PIN_ML_PWM, 1000); hal::initDigitalOut(PIN_ML_IN1); hal::initDigitalOut(PIN_ML_IN2);
+  hal::initPwmPin(PIN_MR_PWM, 1000); hal::initDigitalOut(PIN_MR_IN1); hal::initDigitalOut(PIN_MR_IN2);
 #else
-  hal::initPwmPin(PIN_ML_IN1, 20000); hal::initPwmPin(PIN_ML_IN2, 20000);
-  hal::initPwmPin(PIN_MR_IN1, 20000); hal::initPwmPin(PIN_MR_IN2, 20000);
+  hal::initPwmPin(PIN_ML_IN1, 1000); hal::initPwmPin(PIN_ML_IN2, 1000);
+  hal::initPwmPin(PIN_MR_IN1, 1000); hal::initPwmPin(PIN_MR_IN2, 1000);
 #endif
   setMotors(0, 0); // Motors strictly disabled on boot
   hal::initDigitalOut(PIN_US_TRIG);
@@ -879,6 +886,7 @@ void loop() {
   pollLocalSerialEstop();
   ensureConnectivity(nowMs);
   if (gMqtt.connected()) gMqtt.loop();
+  nowMs = millis(); // Refresh after MQTT callback so nowMs >= gLastHostMs (prevents uint32 underflow)
 
   updateImu();
   updateUltrasonic(nowMs);
@@ -886,7 +894,7 @@ void loop() {
   // Local navigation & safety loop — internet latency is NEVER in the motor feedback loop
   if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
     if (!gImuOk) { safeStop(FAULT_IMU); }
-    else if (COMM_TO_MS > 0 && gLastHostMs > 0 && (nowMs - gLastHostMs) > COMM_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
+    else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
     else if (gFrontCm < STOP_OBS_CM) { safeStop(FAULT_OBSTACLE); }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
@@ -916,7 +924,8 @@ void loop() {
       } else {
         int16_t corr = (int16_t)(3.0f * wrapDeg(gTargetYaw - gYawDeg));
         int16_t base = (MIN_PWM + MAX_PWM) / 2;
-        gLastLPwm = base - corr; gLastRPwm = base + corr;
+        gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
+        gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
         setMotors(gLastLPwm, gLastRPwm);
       }
     }

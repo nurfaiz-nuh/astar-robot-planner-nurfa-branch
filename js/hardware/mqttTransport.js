@@ -54,7 +54,8 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
     this.clientId = null;
     this.topics = buildMqttTopics(this.robotId);
 
-    this.seq = 0;
+    // Seed sequence above zero using current Unix seconds so browser reloads stay monotonic
+    this.seq = Math.max(0, Math.floor(Date.now() / 1000) - 1700000000);
     this.pendingAcks = new Map(); // cmdId -> { sentAt, cmd, resolve }
     this.lastLatencyMs = null;
     this.lastMessageAt = null;

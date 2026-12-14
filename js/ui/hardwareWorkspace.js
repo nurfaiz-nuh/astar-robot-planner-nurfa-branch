@@ -26,10 +26,13 @@ export class HardwareWorkspaceController {
     this.lastValidation = null;
     this.lastGenerated = null;
     this.consoleLines = [];
+    this.consoleEntries = []; // { ts, category, text }
+    this.consoleFilter = 'all';
     this.latestId = null;
     this.latestTelemetry = null;
     this.latestAck = null;
     this.latestMqttStatus = null;
+    this.mqttTelLogCount = 0;
     this.activeTransportKind = 'serial'; // 'serial' | 'mqtt' | 'mqtt_mock'
     this.mqttHeartbeatTimer = null;
     this.connectionState = { connected: false, mode: 'offline', baudRate: 115200 };
@@ -359,6 +362,48 @@ export class HardwareWorkspaceController {
     $('btn-hw-estop').addEventListener('click', () => this.#sendActiveCommand(this.#isMqttActive() ? 'E-STOP' : 'STOP'));
     $('btn-hw-go').addEventListener('click', () => this.#sendActiveCommand('GO'));
     $('btn-hw-clear-fault').addEventListener('click', () => this.#sendActiveCommand('CLEAR_FAULT'));
+
+    // Troubleshoot Console Controls (filter, resize toggle, copy bundle, clear)
+    $('hw-console-filter')?.addEventListener('change', (e) => {
+      this.consoleFilter = e.target.value || 'all';
+      this.#renderConsole();
+    });
+
+    $('btn-console-size')?.addEventListener('click', (e) => {
+      const pre = $('hw-serial-console');
+      if (!pre) return;
+      pre.style.height = '';
+      const expanded = pre.classList.toggle('is-expanded');
+      e.target.textContent = expanded ? 'Ringkas' : 'Perluas';
+    });
+
+    $('btn-console-copy')?.addEventListener('click', async () => {
+      const bundle = this.#buildTroubleshootText();
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(bundle);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = bundle;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        showToast(this.toastRegion, { message: 'Log troubleshoot disalin ke clipboard (tanpa kredensial).' });
+      } catch {
+        showToast(this.toastRegion, { message: 'Gagal menyalin ke clipboard browser.', tone: 'warning' });
+      }
+    });
+
+    $('btn-console-clear')?.addEventListener('click', () => {
+      this.consoleLines = [];
+      this.consoleEntries = [];
+      this.#renderConsole();
+      if (typeof this.onStateChange === 'function') this.onStateChange();
+    });
   }
 
   handleGenerateFirmware(triggerDownload = true) {
@@ -554,30 +599,40 @@ export class HardwareWorkspaceController {
       if (!evt.connected) {
         this.latestTelemetry = null;
       }
-      this.#appendConsole(`[MQTT] ${evt.message || (evt.connected ? 'Connected' : 'Disconnected')}`);
+      this.#appendConsole(`[MQTT] ${evt.message || (evt.connected ? 'Connected' : 'Disconnected')}`, 'sys');
     } else if (evt.type === 'tx') {
-      this.#appendConsole(`MQTT TX [${evt.topic}] > ${evt.raw}`);
+      this.#appendConsole(`MQTT TX [${evt.topic}] > ${evt.raw}`, 'cmd');
     } else if (evt.type === 'rx') {
       if (evt.parsed?.type === 'id') {
         this.latestId = evt.parsed;
+        this.#appendConsole(`MQTT RX [${evt.topic}] < ${evt.raw}`, 'status');
       } else if (evt.parsed?.type === 'telemetry') {
         this.latestTelemetry = evt.parsed;
+        // Log telemetry every 10th frame (~2.5s) so TX/ACK/STATUS/EVENT lines stay visible
+        this.mqttTelLogCount = (this.mqttTelLogCount + 1) % 10;
+        if (this.mqttTelLogCount === 1) {
+          this.#appendConsole(`MQTT RX [${evt.topic}] < ${evt.raw}`, 'telemetry');
+        }
+      } else {
+        this.#appendConsole(`MQTT RX [${evt.topic}] < ${evt.raw}`, 'telemetry');
       }
-      this.#appendConsole(`MQTT RX [${evt.topic}] < ${evt.raw}`);
     } else if (evt.type === 'ack') {
       this.latestAck = evt.parsed;
       const latStr = Number.isFinite(evt.latencyMs) ? ` (${evt.latencyMs} ms)` : '';
-      this.#appendConsole(`MQTT ACK [${evt.parsed.cmdId}] ${evt.parsed.ok ? 'OK' : 'REJECTED'}: ${evt.parsed.code}${latStr}`);
+      this.#appendConsole(
+        `MQTT ACK [${evt.parsed.cmdId}] ${evt.parsed.ok ? 'OK' : 'REJECTED'}: ${evt.parsed.code}${evt.parsed.message ? ` — ${evt.parsed.message}` : ''}${latStr}`,
+        evt.parsed.ok ? 'ack' : 'error'
+      );
     } else if (evt.type === 'status') {
       this.latestMqttStatus = evt.parsed;
       const staleNote = evt.parsed.stale ? ' [STALE RETAINED]' : '';
-      this.#appendConsole(`MQTT STATUS [${evt.topic}] ${evt.parsed.state}${staleNote}`);
+      this.#appendConsole(`MQTT STATUS [${evt.topic}] ${evt.parsed.state}${evt.parsed.reason ? ` (${evt.parsed.reason})` : ''}${staleNote}`, 'status');
     } else if (evt.type === 'reconnect') {
-      this.#appendConsole(`[MQTT RECONNECT] ${evt.message}`);
+      this.#appendConsole(`[MQTT RECONNECT] ${evt.message}`, 'error');
     } else if (evt.type === 'device_event') {
-      this.#appendConsole(`MQTT EVENT [${evt.topic}] ${evt.raw}`);
+      this.#appendConsole(`MQTT EVENT [${evt.topic}] ${evt.raw}`, 'safety');
     } else if (evt.type === 'error') {
-      this.#appendConsole(`[MQTT ERR] ${evt.message}`);
+      this.#appendConsole(`[MQTT ERR] ${evt.message}`, 'error');
     }
     this.#syncMqttHeartbeat();
     this.#renderConnectionAndTelemetry();
@@ -589,30 +644,88 @@ export class HardwareWorkspaceController {
       if (!evt.connected) {
         this.latestTelemetry = null;
       }
-      this.#appendConsole(evt.connected ? `[SYS] Connected (${evt.mode} @ ${evt.baudRate})` : '[SYS] Disconnected (safe-stop)');
+      this.#appendConsole(evt.connected ? `[SYS] Connected (${evt.mode} @ ${evt.baudRate})` : '[SYS] Disconnected (safe-stop)', 'sys');
     } else if (evt.type === 'tx') {
-      this.#appendConsole(`TX > ${evt.raw}`);
+      this.#appendConsole(`TX > ${evt.raw}`, 'cmd');
     } else if (evt.type === 'rx') {
-      this.#appendConsole(`RX < ${evt.raw}`);
+      const cat = evt.parsed.type === 'telemetry' ? 'telemetry' : (evt.parsed.type === 'error' ? 'error' : 'ack');
+      this.#appendConsole(`RX < ${evt.raw}`, cat);
       if (evt.parsed.type === 'id') this.latestId = evt.parsed;
       if (evt.parsed.type === 'telemetry') this.latestTelemetry = evt.parsed;
     } else if (evt.type === 'timeout') {
-      this.#appendConsole(`[TIMEOUT] ${evt.message}`);
+      this.#appendConsole(`[TIMEOUT] ${evt.message}`, 'error');
       showToast(this.toastRegion, { message: evt.message, tone: 'error' });
     } else if (evt.type === 'error') {
-      this.#appendConsole(`[ERR] ${evt.message}`);
+      this.#appendConsole(`[ERR] ${evt.message}`, 'error');
     }
     this.#renderConnectionAndTelemetry();
   }
 
-  #appendConsole(line) {
-    this.consoleLines.push(line);
-    if (this.consoleLines.length > 35) this.consoleLines.shift();
-    const pre = $('hw-serial-console');
-    if (pre) {
-      pre.textContent = this.consoleLines.join('\n');
-      pre.scrollTop = pre.scrollHeight;
+  #formatTimestamp() {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    const ms = String(d.getMilliseconds()).padStart(3, '0');
+    return `${hh}:${mm}:${ss}.${ms}`;
+  }
+
+  #appendConsole(line, category = 'sys') {
+    const ts = this.#formatTimestamp();
+    const formatted = `[${ts}] ${line}`;
+    this.consoleEntries.push({ ts, category, text: formatted });
+    if (this.consoleEntries.length > 300) this.consoleEntries.shift();
+
+    this.consoleLines.push(formatted);
+    if (this.consoleLines.length > 100) this.consoleLines.shift();
+    this.#renderConsole();
+  }
+
+  #matchesConsoleFilter(entry) {
+    if (this.consoleFilter === 'all') return true;
+    if (this.consoleFilter === 'cmd_ack') {
+      return entry.category === 'cmd' || entry.category === 'ack' || entry.category === 'status' || entry.category === 'sys';
     }
+    if (this.consoleFilter === 'safety_err') {
+      return entry.category === 'error' || entry.category === 'safety' || entry.category === 'status';
+    }
+    if (this.consoleFilter === 'telemetry') {
+      return entry.category === 'telemetry';
+    }
+    return true;
+  }
+
+  #renderConsole() {
+    const pre = $('hw-serial-console');
+    if (!pre) return;
+    const filtered = this.consoleEntries.filter((e) => this.#matchesConsoleFilter(e));
+    if (filtered.length === 0) {
+      pre.textContent = this.consoleEntries.length === 0
+        ? 'Console siap (Offline). Motor tidak pernah dijalankan otomatis saat koneksi.'
+        : `Tidak ada log untuk filter '${this.consoleFilter}'.`;
+      return;
+    }
+    pre.textContent = filtered.map((e) => e.text).join('\n');
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  #buildTroubleshootText() {
+    const diag = this.getDiagnostics();
+    const header = [
+      '=== A* ROBOT PLANNER TROUBLESHOOT LOG ===',
+      `ExportedAt : ${new Date().toISOString()}`,
+      `Transport  : ${diag.connection?.mode || 'offline'} (connected=${Boolean(diag.connection?.connected)})`,
+      `Board/MCU  : ${diag.latestId ? `${diag.latestId.mcu} / ${diag.latestId.board} (FW ${diag.latestId.fwVersion})` : 'unidentified'}`,
+      `MQTT State : ${diag.mqtt ? `host=${diag.mqtt.host}, robotId=${diag.mqtt.robotId}, auth=${diag.mqtt.authState}, sub=${diag.mqtt.subscriptionState}, latency=${diag.mqtt.lastLatencyMs ?? '--'}ms` : 'N/A'}`,
+      `Last ACK   : ${diag.latestAck ? `${diag.latestAck.cmd} (${diag.latestAck.cmdId}) ok=${diag.latestAck.ok} code=${diag.latestAck.code} msg=${diag.latestAck.message}` : 'none'}`,
+      `Last Tel   : ${diag.latestTelemetry ? `state=${diag.latestTelemetry.navState}, armed=${diag.latestTelemetry.armed}, fault=${diag.latestTelemetry.fault}, pwm=${diag.latestTelemetry.lPwm}/${diag.latestTelemetry.rPwm}, enc=${diag.latestTelemetry.encLeftTicks ?? '-'}/${diag.latestTelemetry.encRightTicks ?? '-'}, imuOk=${diag.latestTelemetry.imuOk}, yaw=${diag.latestTelemetry.yawDeg}` : 'none'}`,
+      `Filter     : ${this.consoleFilter} (${this.consoleEntries.length} total entries)`,
+      '--- LOG STREAM ---'
+    ];
+    const lines = this.consoleEntries
+      .filter((e) => this.#matchesConsoleFilter(e))
+      .map((e) => e.text);
+    return [...header, ...lines].join('\n');
   }
 
   #renderConnectionAndTelemetry() {

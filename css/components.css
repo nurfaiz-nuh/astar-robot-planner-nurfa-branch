@@ -856,6 +856,19 @@
   max-height: 380px;
 }
 
+.code-output-resizable {
+  height: 280px;
+  min-height: 160px;
+  max-height: 75vh;
+  resize: vertical;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+}
+
+.code-output-resizable.is-expanded {
+  height: 520px;
+}
+
 .log-textarea {
   width: 100%;
   min-height: 120px;

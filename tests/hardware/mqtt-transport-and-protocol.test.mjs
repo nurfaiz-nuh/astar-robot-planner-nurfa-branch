@@ -328,6 +328,7 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('#include <WiFiClientSecure.h>'));
   assert.ok(espGen.code.includes('#include <PubSubClient.h>'));
   assert.ok(espGen.code.includes('setCACert(ASTAR_EMQX_CA_CERT)'));
+  assert.ok(espGen.code.includes('nowMs >= gLastHostMs'), 'Must guard uint32 underflow on host timeout');
   assert.ok(!espGen.code.includes('setInsecure('), 'Production firmware must NEVER call setInsecure()');
 
   // Serial transport still conforms to common transport contract
