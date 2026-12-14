@@ -22,6 +22,9 @@
 // --- Robot Namespace Identifier (astar/robot/<ID>/{cmd,telemetry,status,ack,event}) ---
 #define ASTAR_ROBOT_ID        "001"
 
+// --- Wireless OTA Password (ArduinoOTA on local Wi-Fi network) ---
+#define ASTAR_OTA_PASSWORD    "YOUR_LOCAL_OTA_PASSWORD"
+
 // --- TLS CA Certificate ---
 // Public Root CA (DigiCert Global Root G2) verified from: firmware/certs/emqxsl-ca.crt
 // Subject/Issuer: C=US, O=DigiCert Inc, OU=www.digicert.com, CN=DigiCert Global Root G2

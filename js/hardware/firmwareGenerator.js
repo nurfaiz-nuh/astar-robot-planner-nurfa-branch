@@ -429,6 +429,7 @@ function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planRe
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
+#include <ArduinoOTA.h>
 #include <math.h>
 #include <string.h>
 #include "astar_secrets.h"
@@ -620,10 +621,12 @@ char gSeenIds[16][32] = {};
 uint8_t gSeenHead = 0, gSeenCount = 0;
 char gSerialRx[36]; uint8_t gSerialRxLen = 0;
 
-// --- MQTT OVER TLS CLIENT ---
+// --- MQTT OVER TLS CLIENT & OTA STATE ---
 WiFiClientSecure gTlsClient;
 PubSubClient gMqtt(gTlsClient);
 char gTopicCmd[64], gTopicTel[64], gTopicStatus[64], gTopicAck[64], gTopicEvent[64];
+bool gOtaReady = false;
+bool gOtaWarned = false;
 
 float wrapDeg(float a) { while (a > 180.0f) a -= 360.0f; while (a <= -180.0f) a += 360.0f; return a; }
 
@@ -801,11 +804,43 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   }
 }
 
+void ensureOtaReady() {
+  if (gOtaReady || WiFi.status() != WL_CONNECTED) return;
+#ifdef ASTAR_OTA_PASSWORD
+  char host[40];
+  snprintf(host, sizeof(host), "astar-robot-%s", ASTAR_ROBOT_ID);
+  ArduinoOTA.setHostname(host);
+  ArduinoOTA.setPassword(ASTAR_OTA_PASSWORD);
+  ArduinoOTA.onStart([]() {
+    safeStop(FAULT_NONE);
+    Serial.println(F("[OTA] Start (motors disarmed)"));
+  });
+  ArduinoOTA.onEnd([]() {
+    Serial.println(F("\\n[OTA] Complete, rebooting..."));
+  });
+  ArduinoOTA.onError([](ota_error_t error) {
+    safeStop(FAULT_NONE);
+    Serial.print(F("[OTA] Error code="));
+    Serial.println((uint8_t)error);
+  });
+  ArduinoOTA.begin();
+  gOtaReady = true;
+  Serial.print(F("[OTA] Ready: ")); Serial.print(host);
+  Serial.print(F(" @ ")); Serial.println(WiFi.localIP());
+#else
+  if (!gOtaWarned) {
+    gOtaWarned = true;
+    Serial.println(F("[OTA] Disabled: define ASTAR_OTA_PASSWORD in astar_secrets.h to enable wireless upload."));
+  }
+#endif
+}
+
 void ensureConnectivity(uint32_t nowMs) {
   if (WiFi.status() != WL_CONNECTED) {
     if (gArmed) safeStop(FAULT_MQTT_LOST);
     return;
   }
+  ensureOtaReady();
   if (gMqtt.connected()) {
     gMqttLostAtMs = 0;
     return;
@@ -885,6 +920,8 @@ void loop() {
   uint32_t nowMs = millis();
   pollLocalSerialEstop();
   ensureConnectivity(nowMs);
+  // Only service wireless OTA while robot is strictly DISARMED
+  if (gOtaReady && !gArmed) ArduinoOTA.handle();
   if (gMqtt.connected()) gMqtt.loop();
   nowMs = millis(); // Refresh after MQTT callback so nowMs >= gLastHostMs (prevents uint32 underflow)
 
@@ -963,7 +1000,8 @@ void loop() {
     buildInstructions: [
       `Board: ${board.name} (FQBN: ${fqbn})`,
       `Core: ${family.corePackage} (${board.framework}) | Required Library: PubSubClient (>= 2.8)`,
-      `Secrets: Copy firmware/config/astar_secrets.example.h -> astar_secrets.h in the sketch folder and enter local Wi-Fi + EMQX credentials.`,
+      `Secrets: Copy firmware/config/astar_secrets.example.h -> astar_secrets.h in the sketch folder and enter local Wi-Fi, EMQX, and OTA credentials.`,
+      `Wireless OTA: Define ASTAR_OTA_PASSWORD in astar_secrets.h. Upload once via USB; subsequent uploads work over local Wi-Fi (Network Port astar-robot-<id>) while DISARMED.`,
       `TLS CA: Uses DigiCert Global Root G2 (firmware/certs/emqxsl-ca.crt). Never uses setInsecure().`,
       `Compile check: arduino-cli compile --fqbn ${fqbn} <folder_sketch>`,
       `Safety: Motors DISABLED on boot. USB Serial STOP/DISARM remains active even if Wi-Fi/MQTT disconnects.`
