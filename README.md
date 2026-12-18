@@ -92,7 +92,7 @@ Open `http://127.0.0.1:4173/index.html` in your browser.
 
 ## Running Tests
 
-Run the full automated regression suite (45 tests across planning, simulation, hardware/serial, MQTT wireless/protocol, and data/reporting):
+Run the full automated regression suite (48 tests across planning, simulation, hardware/serial, MQTT wireless/protocol, and data/reporting):
 
 ```bash
 npm test
@@ -104,7 +104,7 @@ Run individual test suites:
 npm run test:planning       # A* pathfinding, waypoints, and trajectory profiles (9 tests)
 npm run test:simulation     # Differential drive kinematics and collision detection (10 tests)
 npm run test:hardware       # Board/component registries, validator, firmware gen, serial protocol (12 tests)
-npm run test:mqtt           # MQTT topics, protocol v1, mock transport, security & ESP32 TLS firmware (8 tests)
+npm run test:mqtt           # MQTT topics, protocol v1, pendingAcks, 4-state health, mock transport, security & ESP32 TLS firmware (11 tests)
 npm run test:data           # Project schema, storage, CSV exports, reports, deployment checks (6 tests)
 ```
 
@@ -126,4 +126,3 @@ npm run test:firmware:mqtt
 - [MQTT_PROTOCOL_V1.md](./MQTT_PROTOCOL_V1.md) — Versioned MQTT topic namespace and payload specification
 - [MQTT_SECURITY.md](./MQTT_SECURITY.md) — TLS CA pinning, memory-only credentials, and local hardware safety
 - [MQTT_VALIDATION_REPORT.md](./MQTT_VALIDATION_REPORT.md) — Verification matrix and toolchain compilation report
-- [DEPLOYMENT.md](./DEPLOYMENT.md) — Static hosting setup and GitHub Pages deployment guide

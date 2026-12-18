@@ -66,4 +66,5 @@ Toggle the collapsible bottom utility panel from the top bar (`Console`) or with
 
 - **Provisional Parameters:** Default chassis dimensions (`12 × 14 cm`), wheel parameters (`r = 3.25 cm`, `L = 13 cm`), pin assignments, and motion profiles are configurable simulation assumptions until calibrated on a physical robot.
 - **Data Provenance:** Exports and reports explicitly separate `PLANNED`, `SIMULATED`, `MOCK`, and `PHYSICAL: NOT TESTED` data sources.
-- **Hardware Safety:** The web application never flashes firmware automatically and never enables motor outputs upon opening a serial connection.
+- **Hardware Safety:** The web application never flashes firmware automatically and never enables motor outputs upon opening a serial or MQTT connection.
+- **4-State Monitor & Board Compatibility:** Workspace **Monitor** memisahkan status **Broker**, **Perangkat**, **Telemetry** (`Fresh` / `Stale` / `Belum Ada`), dan **Status Robot**. `ARM`, `GO`, dan **Uji Gerak Manual (WASD)** hanya aktif ketika perangkat online dan telemetry `Fresh`, sementara `E-STOP` tetap tersedia independen dari kesehatan telemetry. Board keluarga **Arduino AVR** dibatasi ke **USB Serial** / **Mock (Offline)**, sedangkan **MQTT Wireless (WSS)** hanya aktif untuk board keluarga **ESP32**.

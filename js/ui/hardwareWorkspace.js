@@ -31,10 +31,12 @@ export class HardwareWorkspaceController {
     this.latestId = null;
     this.latestTelemetry = null;
     this.latestAck = null;
+    this.latestCommandState = null;
     this.latestMqttStatus = null;
     this.mqttTelLogCount = 0;
     this.activeTransportKind = 'serial'; // 'serial' | 'mqtt' | 'mqtt_mock'
     this.mqttHeartbeatTimer = null;
+    this.telemetryWatchTimer = null;
     this.connectionState = { connected: false, mode: 'offline', baudRate: 115200 };
 
     this.serialClient = new HardwareSerialClient({
@@ -268,6 +270,17 @@ export class HardwareWorkspaceController {
     if (modeSel) {
       modeSel.addEventListener('change', async (e) => {
         const mode = e.target.value;
+        const board = getBoardById(this.config.boardId);
+        if (mode === 'mqtt' && board && board.family !== 'esp32') {
+          showToast(this.toastRegion, {
+            message: `Board ${board.name} tidak mendukung MQTT Wireless. Pilih board keluarga ESP32 di workspace Hardware terlebih dahulu.`,
+            tone: 'warning'
+          });
+          modeSel.value = 'serial';
+          this.#syncBoardTransportCompatibility();
+          this.#renderConnectionAndTelemetry();
+          return;
+        }
         const serialPanel = $('monitor-serial-controls');
         const mqttPanel = $('monitor-mqtt-panel');
         if (mode === 'mqtt') {
@@ -293,6 +306,14 @@ export class HardwareWorkspaceController {
 
     // MQTT Wireless controls (never auto-connect; credentials stay in memory only)
     $('btn-mqtt-connect')?.addEventListener('click', async () => {
+      const board = getBoardById(this.config.boardId);
+      if (board && board.family !== 'esp32') {
+        showToast(this.toastRegion, {
+          message: `Board ${board.name} tidak mendukung MQTT Wireless. Gunakan USB Serial atau ganti board ke ESP32.`,
+          tone: 'error'
+        });
+        return;
+      }
       await this.#disconnectAllTransports({ silent: true });
       this.activeTransportKind = 'mqtt';
       const host = $('mqtt-host')?.value?.trim();
@@ -306,7 +327,7 @@ export class HardwareWorkspaceController {
       if (!res.ok) {
         showToast(this.toastRegion, { message: res.error, tone: 'error' });
       } else {
-        showToast(this.toastRegion, { message: `Terhubung ke MQTT WSS (${host}) untuk robot ${robotId}. Motor tetap disarmed.` });
+        showToast(this.toastRegion, { message: `Terhubung ke broker MQTT WSS (${host}) untuk robot ${robotId}. Menunggu status & telemetry perangkat (motor tetap disarmed).` });
       }
       this.#renderConnectionAndTelemetry();
     });
@@ -366,11 +387,15 @@ export class HardwareWorkspaceController {
     $('btn-hw-go').addEventListener('click', () => this.#sendActiveCommand('GO'));
     $('btn-hw-clear-fault').addEventListener('click', () => this.#sendActiveCommand('CLEAR_FAULT'));
 
-    // Manual WASD drive test controls (MQTT mode only, requires ARMED state)
+    // Manual WASD drive test controls (MQTT mode only, requires ARMED + Fresh telemetry)
     const driveManual = async (dir) => {
+      const gating = this.#computeSafetyGating();
       const adapter = this.#getActiveMqttAdapter();
-      if (!adapter || !this.latestTelemetry?.armed) {
-        showToast(this.toastRegion, { message: 'Hubungkan MQTT dan klik ARM terlebih dahulu sebelum pakai WASD.', tone: 'warning' });
+      if (!adapter || !gating.canManual) {
+        showToast(this.toastRegion, {
+          message: gating.disabledReason || 'Hubungkan MQTT, pastikan telemetry Fresh, lalu klik ARM sebelum pakai WASD.',
+          tone: 'warning'
+        });
         return;
       }
       const pwm = Math.min(255, Math.max(90, Number($('wasd-pwm')?.value) || 180));
@@ -496,7 +521,45 @@ export class HardwareWorkspaceController {
     const waypointCount = ctx.planResult ? Math.max(0, ctx.planResult.wp.length - 1) : 0;
     this.lastValidation = validateHardwareConfiguration(this.config, { waypointCount });
     this.#renderValidationReport(this.lastValidation);
+    this.#syncBoardTransportCompatibility();
     this.#renderConnectionAndTelemetry();
+  }
+
+  #syncBoardTransportCompatibility() {
+    const board = getBoardById(this.config.boardId);
+    const supportsMqtt = !board || board.family === 'esp32';
+    const modeSel = $('hw-transport-mode');
+    const mqttOpt = modeSel?.querySelector('option[value="mqtt"]');
+    const compatBox = $('monitor-transport-compat');
+    const connectBtn = $('btn-mqtt-connect');
+
+    if (mqttOpt) {
+      mqttOpt.disabled = !supportsMqtt;
+      mqttOpt.textContent = supportsMqtt
+        ? 'MQTT Wireless (WSS)'
+        : 'MQTT Wireless (WSS — khusus ESP32)';
+    }
+    if (connectBtn) {
+      connectBtn.disabled = !supportsMqtt;
+    }
+
+    if (!supportsMqtt && modeSel && modeSel.value === 'mqtt') {
+      modeSel.value = 'serial';
+      if ($('monitor-serial-controls')) $('monitor-serial-controls').hidden = false;
+      if ($('monitor-mqtt-panel')) $('monitor-mqtt-panel').hidden = true;
+      if ($('monitor-wasd-panel')) $('monitor-wasd-panel').hidden = true;
+    }
+
+    if (compatBox) {
+      if (!supportsMqtt && board) {
+        compatBox.hidden = false;
+        compatBox.className = 'notice-box is-warning';
+        compatBox.textContent = `Board aktif (${board.name}) hanya mendukung USB Serial dan Mock (Offline). Untuk MQTT Wireless, pilih board keluarga ESP32 di workspace Hardware.`;
+      } else {
+        compatBox.hidden = true;
+        compatBox.textContent = '';
+      }
+    }
   }
 
   #renderValidationReport(val) {
@@ -591,14 +654,38 @@ export class HardwareWorkspaceController {
 
   async #disconnectAllTransports({ silent = false } = {}) {
     this.#stopMqttHeartbeat();
+    this.#stopTelemetryWatch();
     await this.serialClient.disconnect();
     await this.mqttClient.disconnect({ clearCredentials: true, sendSafeDisarm: true, silent });
     await this.mockMqttClient.disconnect({ silent });
     this.latestTelemetry = null;
     this.latestAck = null;
+    this.latestCommandState = null;
     this.latestMqttStatus = null;
     this.connectionState = { connected: false, mode: 'offline', baudRate: this.serialClient.baudRate };
     if (!silent) this.#renderConnectionAndTelemetry();
+  }
+
+  #syncTelemetryWatch() {
+    const shouldWatch = Boolean(this.connectionState.connected);
+    if (shouldWatch && !this.telemetryWatchTimer) {
+      this.telemetryWatchTimer = setInterval(() => {
+        if (!this.connectionState.connected) {
+          this.#stopTelemetryWatch();
+          return;
+        }
+        this.#renderConnectionAndTelemetry();
+      }, 1000);
+    } else if (!shouldWatch && this.telemetryWatchTimer) {
+      this.#stopTelemetryWatch();
+    }
+  }
+
+  #stopTelemetryWatch() {
+    if (this.telemetryWatchTimer) {
+      clearInterval(this.telemetryWatchTimer);
+      this.telemetryWatchTimer = null;
+    }
   }
 
   #syncMqttHeartbeat() {
@@ -680,6 +767,21 @@ export class HardwareWorkspaceController {
           evt.parsed.ok ? 'ack' : 'error'
         );
       }
+    } else if (evt.type === 'command_state') {
+      if (evt.state && (evt.state.cmd !== 'PING' || evt.state.status !== 'acknowledged')) {
+        this.latestCommandState = evt.state;
+      }
+      if (evt.state?.status === 'timeout') {
+        this.#appendConsole(`[ACK TIMEOUT] ${evt.state.cmd} (${evt.state.cmdId}): ${evt.state.message}`, 'error');
+        showToast(this.toastRegion, { message: `Timeout perintah ${evt.state.cmd}: perangkat tidak membalas ACK.`, tone: 'warning' });
+      } else if (evt.state?.status === 'rejected' && evt.state.code === 'PUBLISH_FAILED') {
+        this.#appendConsole(`[PUBLISH GAGAL] ${evt.state.cmd}: ${evt.state.message}`, 'error');
+        showToast(this.toastRegion, { message: `Gagal mengirim ${evt.state.cmd}: ${evt.state.message}`, tone: 'error' });
+      }
+    } else if (evt.type === 'late_ack') {
+      this.#appendConsole(`[ACK TERLAMBAT] ${evt.message}`, 'status');
+    } else if (evt.type === 'duplicate_ack') {
+      this.#appendConsole(`[ACK DUPLIKAT] ${evt.message}`, 'status');
     } else if (evt.type === 'status') {
       this.latestMqttStatus = evt.parsed;
       const staleNote = evt.parsed.stale ? ' [STALE RETAINED]' : '';
@@ -692,6 +794,7 @@ export class HardwareWorkspaceController {
       this.#appendConsole(`[MQTT ERR] ${evt.message}`, 'error');
     }
     this.#syncMqttHeartbeat();
+    this.#syncTelemetryWatch();
     this.#renderConnectionAndTelemetry();
   }
 
@@ -785,26 +888,111 @@ export class HardwareWorkspaceController {
     return [...header, ...lines].join('\n');
   }
 
-  #renderConnectionAndTelemetry() {
+  #computeSafetyGating() {
     const conn = this.connectionState.connected;
     const mode = this.connectionState.mode;
     const isMqttConn = conn && (mode === 'mqtt' || mode === 'mqtt_mock');
+    const adapter = isMqttConn ? this.#getActiveMqttAdapter() : null;
+    const mqttSt = adapter ? adapter.connectionState() : null;
+
+    const tel = this.latestTelemetry;
+    const now = Date.now();
+    let brokerState = conn ? 'connected' : 'disconnected';
+    let deviceState = conn ? 'online' : 'offline';
+    let telemetryHealth = tel ? ((now - (tel.receivedAt || 0) <= 3500) ? 'fresh' : 'stale') : 'missing';
+
+    if (isMqttConn && mqttSt) {
+      brokerState = mqttSt.brokerState;
+      deviceState = mqttSt.deviceState;
+      telemetryHealth = mqttSt.telemetryHealth;
+    }
+
+    const fault = tel?.fault || 'NONE';
+    const armed = Boolean(tel?.armed);
+    const imuOk = tel ? tel.imuOk : null;
+    const robotState = !tel
+      ? (conn ? 'UNKNOWN' : 'DISARMED')
+      : (fault === 'ESTOP' ? 'ESTOP' : (tel.navState || (armed ? 'ARMED_IDLE' : 'DISARMED')));
+
+    const deviceReady = isMqttConn
+      ? (deviceState === 'online' && telemetryHealth === 'fresh')
+      : conn;
+
+    const canArm = deviceReady && fault === 'NONE';
+    const canGo = deviceReady && armed && fault === 'NONE' && imuOk !== false;
+    const canManual = isMqttConn && deviceReady && armed && fault === 'NONE';
+    const canDisarm = conn;
+    const canEstop = conn; // Always independent of telemetry freshness/device state
+    const canClearFault = conn && (!isMqttConn || deviceState === 'online');
+
+    let disabledReason = '';
+    if (!conn) {
+      disabledReason = 'Belum terhubung. Pilih Web Serial, MQTT Wireless (ESP32), atau Mock (Offline).';
+    } else if (isMqttConn && deviceState !== 'online') {
+      disabledReason = 'Broker terhubung, tetapi perangkat ESP32 sedang offline — ARM & GO dinonaktifkan.';
+    } else if (isMqttConn && telemetryHealth === 'missing') {
+      disabledReason = 'Menunggu frame telemetry pertama dari ESP32 — ARM & GO dinonaktifkan.';
+    } else if (isMqttConn && telemetryHealth === 'stale') {
+      disabledReason = 'Telemetry stale (> 3,5 detik tanpa pembaruan) — perintah gerak dikunci untuk keselamatan.';
+    } else if (fault !== 'NONE') {
+      disabledReason = `Fault aktif (${fault}) — klik Reset Fault sebelum mengaktifkan ARM.`;
+    } else if (!armed) {
+      disabledReason = 'Perangkat siap (DISARMED). Klik ARM secara eksplisit untuk mengaktifkan GO atau WASD.';
+    } else if (imuOk === false) {
+      disabledReason = 'Robot ARMED (IMU offline): Uji Gerak Manual (WASD) tersedia, tetapi navigasi otonom GO dikunci.';
+    } else {
+      disabledReason = 'Perangkat ARMED & telemetry Fresh — siap menerima perintah GO atau Uji Gerak Manual (WASD).';
+    }
+
+    return {
+      conn,
+      mode,
+      isMqttConn,
+      mqttSt,
+      brokerState,
+      deviceState,
+      telemetryHealth,
+      robotState,
+      canArm,
+      canGo,
+      canManual,
+      canDisarm,
+      canEstop,
+      canClearFault,
+      disabledReason
+    };
+  }
+
+  #renderConnectionAndTelemetry() {
+    const g = this.#computeSafetyGating();
+    const { conn, mode, isMqttConn } = g;
     const isMock = mode === 'mock' || mode === 'mqtt_mock';
 
     $('btn-hw-disconnect').disabled = !conn;
     if ($('btn-mqtt-disconnect')) $('btn-mqtt-disconnect').disabled = !isMqttConn;
-    if ($('btn-mqtt-transfer-mission')) $('btn-mqtt-transfer-mission').disabled = !isMqttConn;
-    $('btn-hw-arm').disabled = !conn;
-    $('btn-hw-disarm').disabled = !conn;
-    $('btn-hw-estop').disabled = !conn;
-    $('btn-hw-go').disabled = !conn;
-    $('btn-hw-clear-fault').disabled = !conn;
+    if ($('btn-mqtt-transfer-mission')) $('btn-mqtt-transfer-mission').disabled = !(isMqttConn && g.deviceState === 'online');
+    $('btn-hw-arm').disabled = !g.canArm;
+    $('btn-hw-disarm').disabled = !g.canDisarm;
+    $('btn-hw-estop').disabled = !g.canEstop;
+    $('btn-hw-go').disabled = !g.canGo;
+    $('btn-hw-clear-fault').disabled = !g.canClearFault;
 
-    const canManual = isMqttConn && Boolean(this.latestTelemetry?.armed);
     for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
       const el = $(id);
-      if (el) el.disabled = !canManual;
+      if (el) el.disabled = !g.canManual;
     }
+
+    // Update explicit 4-state strip
+    const brokerLabels = { connected: 'Terhubung', connecting: 'Menghubungkan', reconnecting: 'Rekoneksi', disconnected: 'Terputus' };
+    const deviceLabels = { online: 'Online', stale: 'Stale', offline: 'Offline' };
+    const telLabels = { fresh: 'Fresh', stale: 'Stale', missing: 'Belum Ada' };
+    if ($('state-broker')) $('state-broker').textContent = isMqttConn || this.activeTransportKind === 'mqtt' ? (brokerLabels[g.brokerState] || g.brokerState) : (conn ? 'Lokal (Serial)' : 'Terputus');
+    if ($('state-device')) $('state-device').textContent = deviceLabels[g.deviceState] || g.deviceState;
+    if ($('state-telemetry')) $('state-telemetry').textContent = telLabels[g.telemetryHealth] || g.telemetryHealth;
+    if ($('state-robot')) $('state-robot').textContent = g.robotState;
+
+    const reasonEl = $('monitor-safety-reason');
+    if (reasonEl) reasonEl.textContent = g.disabledReason;
 
     const badge = $('hw-conn-status');
     let connLabel = 'Offline';
@@ -861,20 +1049,34 @@ export class HardwareWorkspaceController {
         topicsPreview = `${t.base}/{telemetry,status,ack,event}`;
       } catch { /* keep fallback */ }
 
-      const ackSummary = this.latestAck
-        ? `${this.latestAck.cmd} (${this.latestAck.cmdId}) -> ${this.latestAck.code}${st.lastLatencyMs != null ? ` · ${st.lastLatencyMs} ms` : ''}`
-        : '--';
+      const statusMap = {
+        sending: 'Mengirim...',
+        acknowledged: 'Diterima (ACK)',
+        rejected: 'Ditolak',
+        timeout: 'Timeout',
+        cancelled: 'Dibatalkan'
+      };
+      const cmdSt = this.latestCommandState || st.lastCommandState;
+      let ackSummary = '--';
+      if (cmdSt) {
+        const label = statusMap[cmdSt.status] || cmdSt.status;
+        const lat = cmdSt.latencyMs != null ? ` · ${cmdSt.latencyMs} ms` : '';
+        ackSummary = `${cmdSt.cmd} (${cmdSt.cmdId}) — ${label} [${cmdSt.code}]${lat}`;
+      } else if (this.latestAck) {
+        ackSummary = `${this.latestAck.cmd} (${this.latestAck.cmdId}) -> ${this.latestAck.code}${st.lastLatencyMs != null ? ` · ${st.lastLatencyMs} ms` : ''}`;
+      }
       const lastMsgStr = st.lastMessageAt ? new Date(st.lastMessageAt).toLocaleTimeString() : '--';
       const reconnStr = st.reconnecting
-        ? `Reconnecting (#${st.reconnectAttempts}, ${(st.nextReconnectDelayMs / 1000).toFixed(0)}s)`
-        : (st.connected ? 'Stable' : 'Idle');
-      const staleStr = st.deviceStatusStale ? ' (STALE RETAINED)' : '';
+        ? `Rekoneksi (#${st.reconnectAttempts}, ${(st.nextReconnectDelayMs / 1000).toFixed(0)} dtk)`
+        : (st.connected ? 'Stabil' : 'Idle');
+      const staleStr = st.deviceStatusStale ? ' (RETAINED STALE)' : '';
 
       mqttDiag.innerHTML = `
-        <tr><th>Broker / Auth</th><td>${st.connected ? `Connected (${st.host})` : 'Disconnected'} · auth=${st.authState}${staleStr}</td></tr>
-        <tr><th>Subscription / Topics</th><td>${st.subscriptionState} · ${topicsPreview}</td></tr>
-        <tr><th>Last ACK / Latency</th><td>${ackSummary}</td></tr>
-        <tr><th>Last Message / Reconnect</th><td>${lastMsgStr} · ${reconnStr}</td></tr>
+        <tr><th>Broker / Auth</th><td>${st.connected ? `Terhubung (${st.host})` : 'Terputus'} · auth=${st.authState}${staleStr}</td></tr>
+        <tr><th>Perangkat / Telemetry</th><td>${deviceLabels[st.deviceState] || st.deviceState} · ${telLabels[st.telemetryHealth] || st.telemetryHealth}${st.pendingAckCount > 0 ? ` · ${st.pendingAckCount} pending ACK` : ''}</td></tr>
+        <tr><th>Langganan / Topik</th><td>${st.subscriptionState} · ${topicsPreview}</td></tr>
+        <tr><th>Status Perintah (ACK)</th><td>${ackSummary}</td></tr>
+        <tr><th>Pesan Terakhir / Rekoneksi</th><td>${lastMsgStr} · ${reconnStr}</td></tr>
       `;
     }
 

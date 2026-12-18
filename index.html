@@ -725,51 +725,61 @@
                 </label>
                 <button type="button" class="btn btn-primary" id="btn-hw-webserial">Hubungkan Web Serial</button>
                 <button type="button" class="btn" id="btn-hw-mock">Mock (Offline)</button>
-                <button type="button" class="btn btn-ghost" id="btn-hw-disconnect" disabled>Disconnect</button>
+                <button type="button" class="btn btn-ghost" id="btn-hw-disconnect" disabled>Putus Koneksi</button>
+              </div>
+              <div id="monitor-transport-compat" class="notice-box" hidden role="status"></div>
+
+              <!-- 4-State Connection & Safety Strip (Broker | Perangkat | Telemetry | Robot) -->
+              <div id="monitor-state-grid" class="param-grid-4" style="margin-top: var(--space-3);" aria-label="Status koneksi dan keselamatan">
+                <div class="metric-item"><span class="metric-label">Broker</span><strong id="state-broker" class="metric-value mono">Terputus</strong></div>
+                <div class="metric-item"><span class="metric-label">Perangkat</span><strong id="state-device" class="metric-value mono">Offline</strong></div>
+                <div class="metric-item"><span class="metric-label">Telemetry</span><strong id="state-telemetry" class="metric-value mono">Belum Ada</strong></div>
+                <div class="metric-item"><span class="metric-label">Status Robot</span><strong id="state-robot" class="metric-value mono">DISARMED</strong></div>
               </div>
 
               <!-- MQTT Wireless (EMQX Cloud WSS) Controls -->
               <div id="monitor-mqtt-panel" class="panel-section" hidden>
                 <div class="param-grid-3">
                   <div class="field-group">
-                    <label class="field-label" for="mqtt-host">Broker Hostname (WSS)</label>
+                    <label class="field-label" for="mqtt-host">Hostname Broker (WSS)</label>
                     <input type="text" id="mqtt-host" class="text-input mono" value="y0a61260.ala.asia-southeast1.emqxsl.com" autocomplete="off">
                   </div>
                   <div class="field-group">
-                    <label class="field-label" for="mqtt-port">WSS Port / Path</label>
+                    <label class="field-label" for="mqtt-port">Port WSS / Path</label>
                     <div class="action-row" style="gap: var(--space-2);">
                       <input type="number" id="mqtt-port" class="text-input mono" value="8084" min="1" max="65535" style="max-width: 96px;">
                       <input type="text" id="mqtt-path" class="text-input mono" value="/mqtt" autocomplete="off" style="flex: 1 1 90px; width: auto;">
                     </div>
                   </div>
                   <div class="field-group">
-                    <label class="field-label" for="mqtt-robot-id">Robot ID (Namespace)</label>
+                    <label class="field-label" for="mqtt-robot-id">ID Robot (Namespace)</label>
                     <input type="text" id="mqtt-robot-id" class="text-input mono" value="001" maxlength="24" autocomplete="off">
                   </div>
                   <div class="field-group">
-                    <label class="field-label" for="mqtt-username">MQTT Username</label>
+                    <label class="field-label" for="mqtt-username">Username MQTT</label>
                     <input type="text" id="mqtt-username" class="text-input mono" value="astar_web_01" autocomplete="off">
                   </div>
                   <div class="field-group">
-                    <label class="field-label" for="mqtt-password">MQTT Password (Memory-Only)</label>
+                    <label class="field-label" for="mqtt-password">Password MQTT (Hanya di RAM)</label>
                     <input type="password" id="mqtt-password" class="text-input mono" placeholder="Masukkan password sesi…" autocomplete="off">
                   </div>
                   <div class="field-group" style="justify-content: flex-end;">
-                    <span class="panel-subtitle">Password hanya di RAM browser, tidak pernah disimpan ke IndexedDB, JSON, atau laporan.</span>
+                    <span class="panel-subtitle">Password hanya di RAM browser, tidak pernah disimpan ke IndexedDB, JSON, atau laporan. ArduinoOTA hanya berlaku di jaringan lokal (LAN/hotspot), bukan HTTPS OTA internet.</span>
                   </div>
                 </div>
                 <div class="action-row">
-                  <button type="button" class="btn btn-primary" id="btn-mqtt-connect">Connect MQTT (WSS)</button>
+                  <button type="button" class="btn btn-primary" id="btn-mqtt-connect">Hubungkan MQTT (WSS)</button>
                   <button type="button" class="btn" id="btn-mqtt-mock">Mock MQTT (Offline)</button>
-                  <button type="button" class="btn btn-ghost" id="btn-mqtt-disconnect" disabled>Disconnect MQTT</button>
-                  <button type="button" class="btn" id="btn-mqtt-transfer-mission" disabled>Transfer A* Mission</button>
+                  <button type="button" class="btn btn-ghost" id="btn-mqtt-disconnect" disabled>Putus MQTT</button>
+                  <button type="button" class="btn" id="btn-mqtt-transfer-mission" disabled>Kirim Misi A*</button>
                 </div>
                 <table class="kinematics-table">
                   <tbody id="mqtt-diagnostics-body">
-                    <tr><th>Broker / Auth</th><td>Disconnected · unauthenticated</td></tr>
-                    <tr><th>Subscription / Topics</th><td>unsubscribed · astar/robot/001/{telemetry,status,ack,event}</td></tr>
-                    <tr><th>Last ACK / Latency</th><td>--</td></tr>
-                    <tr><th>Last Message / Reconnect</th><td>--</td></tr>
+                    <tr><th>Broker / Auth</th><td>Terputus · unauthenticated</td></tr>
+                    <tr><th>Perangkat / Telemetry</th><td>Offline · Belum Ada</td></tr>
+                    <tr><th>Langganan / Topik</th><td>unsubscribed · astar/robot/001/{telemetry,status,ack,event}</td></tr>
+                    <tr><th>Status Perintah (ACK)</th><td>--</td></tr>
+                    <tr><th>Pesan Terakhir / Rekoneksi</th><td>--</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -780,15 +790,18 @@
                 <button type="button" class="btn" id="btn-hw-disarm" disabled>DISARM</button>
                 <button type="button" class="btn btn-danger" id="btn-hw-estop" disabled>E-STOP</button>
                 <button type="button" class="btn" id="btn-hw-go" disabled>GO</button>
-                <button type="button" class="btn btn-ghost" id="btn-hw-clear-fault" disabled>Clear Fault</button>
+                <button type="button" class="btn btn-ghost" id="btn-hw-clear-fault" disabled>Reset Fault</button>
+              </div>
+              <div id="monitor-safety-reason" class="panel-subtitle" role="status" aria-live="polite" style="margin-top: var(--space-2);">
+                Hubungkan perangkat dan pastikan telemetry aktif (fresh) sebelum mengaktifkan ARM atau GO.
               </div>
 
               <!-- Manual Drive Test (WASD — MQTT Mode, Requires ARM) -->
               <div id="monitor-wasd-panel" class="panel-section" hidden>
                 <div class="surface-panel-header">
                   <div>
-                    <h4 class="section-heading">Manual drive test (WASD)</h4>
-                    <span class="panel-subtitle">Klik tombol atau tekan keyboard <code>W/A/S/D</code> (berhenti otomatis 0.8s per pulsa, <code>Spasi/X</code> stop). Aktif setelah <strong>ARM</strong>.</span>
+                    <h4 class="section-heading">Uji Gerak Manual (WASD)</h4>
+                    <span class="panel-subtitle">Klik tombol atau tekan keyboard <code>W/A/S/D</code> (berhenti otomatis 0,8 dtk per pulsa, <code>Spasi/X</code> stop). Aktif setelah <strong>ARM</strong> dan telemetry <strong>Fresh</strong>.</span>
                   </div>
                   <label class="inline-control" for="wasd-pwm">
                     <span>PWM</span>

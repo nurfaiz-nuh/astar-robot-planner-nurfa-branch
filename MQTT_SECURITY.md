@@ -26,3 +26,5 @@ Safety is enforced **locally on the ESP32 firmware**, never relying solely on th
 - **Disconnect & Timeout Safe-Stop**: Loss of Wi-Fi, MQTT disconnect exceeding `COMM_TO_MS`, or host communication timeout immediately halts motors (`safeStop()`).
 - **Local Obstacle & IMU Protection**: Ultrasonic obstacle distance `< STOP_OBS_CM` or IMU read failure halts motors locally.
 - **Independent Local E-STOP**: USB Serial `STOP` / `E-STOP` / `DISARM` commands remain active on the ESP32 even when Wi-Fi or MQTT is offline.
+- **Secrets Exclusion**: `.gitignore` excludes `**/astar_secrets.h` globally across all subdirectories so no local Arduino sketch folder can accidentally commit Wi-Fi, MQTT, or OTA credentials. Never commit private passwords or tokens to Git.
+- **Local ArduinoOTA vs. HTTPS OTA**: ESP32 firmware supports password-protected **ArduinoOTA on a local LAN/hotspot only** (active strictly while `DISARMED`). **HTTPS OTA over the internet is NOT implemented** in this codebase.

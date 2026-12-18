@@ -355,6 +355,212 @@ await test('8. Mission chunking validation (bounds & checksum)', () => {
   assert.equal(built.frames.length, 5); // BEGIN + 3 CHUNKS + COMMIT
 });
 
+await test('9. pendingAcks lifecycle: sending, acknowledged, rejected, timeout, duplicate/late ACK, and disconnect cleanup', async () => {
+  const prevWs = globalThis.WebSocket;
+  globalThis.WebSocket = class FakeWS {};
+  try {
+    const events = [];
+    const handlers = {};
+    const fakeClient = {
+      on(ev, fn) { handlers[ev] = fn; },
+      emit(ev, ...args) { handlers[ev]?.(...args); },
+      subscribe(_t, _o, cb) { cb?.(null); },
+      publish(_t, _p, _o, cb) { cb?.(null); },
+      end() {}
+    };
+    const fakeMqttLoader = async () => ({
+      default: {
+        connect() {
+          queueMicrotask(() => fakeClient.emit('connect'));
+          return fakeClient;
+        }
+      }
+    });
+
+    const transport = new MqttWirelessTransport({
+      mqttLoader: fakeMqttLoader,
+      ackTimeoutMs: 260,
+      onEvent: (e) => events.push(e)
+    });
+
+    await transport.connect({
+      host: DEFAULT_EMQX_CONFIG.host,
+      port: DEFAULT_EMQX_CONFIG.wsPort,
+      path: DEFAULT_EMQX_CONFIG.wsPath,
+      robotId: '001',
+      username: DEFAULT_EMQX_CONFIG.webUsername,
+      password: 'session-only-test-pw'
+    });
+
+    // 1) Normal ACK + duplicate ACK ignored
+    const sentArm = await transport.sendCommand('ARM', {}, { ackTimeoutMs: 400 });
+    assert.equal(sentArm.ok, true);
+    assert.equal(sentArm.ackPending, true);
+    assert.ok(transport.pendingAcks.has(sentArm.cmdId));
+
+    const ackPayload = JSON.stringify({
+      v: '1.0', cmdId: sentArm.cmdId, cmd: 'ARM', ok: true, code: 'ARMED', message: 'Armed idle', ts: Date.now()
+    });
+    fakeClient.emit('message', 'astar/robot/001/ack', Buffer.from(ackPayload), { retain: false });
+    assert.equal(transport.pendingAcks.has(sentArm.cmdId), false);
+    assert.equal(transport.connectionState().lastCommandState?.status, 'acknowledged');
+
+    // Duplicate ACK for same cmdId emits duplicate_ack
+    fakeClient.emit('message', 'astar/robot/001/ack', Buffer.from(ackPayload), { retain: false });
+    assert.ok(events.some((e) => e.type === 'duplicate_ack' && e.parsed.cmdId === sentArm.cmdId));
+
+    // 2) Individual timeout + late ACK handling
+    const sentGo = await transport.sendCommand('GO', {}, { ackTimeoutMs: 260 });
+    assert.ok(transport.pendingAcks.has(sentGo.cmdId));
+    await new Promise((r) => setTimeout(r, 340));
+    assert.equal(transport.pendingAcks.has(sentGo.cmdId), false);
+    assert.ok(events.some((e) => e.type === 'command_state' && e.state.cmdId === sentGo.cmdId && e.state.status === 'timeout'));
+
+    const latePayload = JSON.stringify({
+      v: '1.0', cmdId: sentGo.cmdId, cmd: 'GO', ok: true, code: 'NAV_STARTED', message: 'Late', ts: Date.now()
+    });
+    fakeClient.emit('message', 'astar/robot/001/ack', Buffer.from(latePayload), { retain: false });
+    assert.ok(events.some((e) => e.type === 'late_ack' && e.parsed.cmdId === sentGo.cmdId));
+
+    // 3) Pending command cleaned up on disconnect
+    const sentPing = await transport.sendCommand('PING', {}, { ackTimeoutMs: 2000 });
+    assert.ok(transport.pendingAcks.has(sentPing.cmdId));
+    await transport.disconnect({ clearCredentials: true, sendSafeDisarm: false });
+    assert.equal(transport.pendingAcks.size, 0);
+  } finally {
+    if (prevWs === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prevWs;
+  }
+});
+
+await test('10. Explicit 4-state separation (broker, device, telemetry health, robot state)', async () => {
+  const prevWs = globalThis.WebSocket;
+  globalThis.WebSocket = class FakeWS {};
+  try {
+    const handlers = {};
+    const fakeClient = {
+      on(ev, fn) { handlers[ev] = fn; },
+      emit(ev, ...args) { handlers[ev]?.(...args); },
+      subscribe(_t, _o, cb) { cb?.(null); },
+      publish(_t, _p, _o, cb) { cb?.(null); },
+      end() {}
+    };
+    const fakeMqttLoader = async () => ({
+      default: {
+        connect() {
+          queueMicrotask(() => fakeClient.emit('connect'));
+          return fakeClient;
+        }
+      }
+    });
+
+    const transport = new MqttWirelessTransport({
+      mqttLoader: fakeMqttLoader,
+      telemetryStaleMs: 200
+    });
+
+    // Before connect: all disconnected/offline/missing
+    const s0 = transport.connectionState();
+    assert.equal(s0.brokerState, 'disconnected');
+    assert.equal(s0.deviceState, 'offline');
+    assert.equal(s0.telemetryHealth, 'missing');
+
+    await transport.connect({
+      host: DEFAULT_EMQX_CONFIG.host,
+      port: DEFAULT_EMQX_CONFIG.wsPort,
+      path: DEFAULT_EMQX_CONFIG.wsPath,
+      robotId: '001',
+      username: DEFAULT_EMQX_CONFIG.webUsername,
+      password: 'session-only-test-pw'
+    });
+
+    // Broker connected, but NO device status or telemetry yet -> device offline & telemetry missing
+    const s1 = transport.connectionState();
+    assert.equal(s1.brokerState, 'connected');
+    assert.equal(s1.deviceState, 'offline');
+    assert.equal(s1.telemetryHealth, 'missing');
+
+    // Fresh telemetry arrives -> device online & telemetry fresh
+    const tel = JSON.stringify({
+      v: '1.0', tMs: 1000, mcu: 'ESP32', board: 'esp32-devkit', fwVersion: '4.1.0-MQTT',
+      xCm: 109, yCm: 15, yawDeg: 180, frontCm: 50, lPwm: 0, rPwm: 0,
+      encLeftTicks: 0, encRightTicks: 0, imuOk: true, navState: 'ARMED_IDLE',
+      armed: true, fault: 'NONE', dataSource: 'mqtt_hardware'
+    });
+    fakeClient.emit('message', 'astar/robot/001/telemetry', Buffer.from(tel), { retain: false });
+    const s2 = transport.connectionState();
+    assert.equal(s2.deviceState, 'online');
+    assert.equal(s2.telemetryHealth, 'fresh');
+    assert.equal(s2.robotState, 'ARMED_IDLE');
+
+    // After telemetryStaleMs -> telemetry becomes stale, device becomes stale
+    await new Promise((r) => setTimeout(r, 260));
+    const s3 = transport.connectionState();
+    assert.equal(s3.brokerState, 'connected');
+    assert.equal(s3.telemetryHealth, 'stale');
+    assert.equal(s3.deviceState, 'stale');
+
+    await transport.disconnect({ clearCredentials: true, sendSafeDisarm: false });
+  } finally {
+    if (prevWs === undefined) delete globalThis.WebSocket;
+    else globalThis.WebSocket = prevWs;
+  }
+});
+
+await test('11. Strict mission transfer (chunk order, missionId mismatch, checksum) & firmware validation hooks', async () => {
+  const mock = new MockMqttTransport();
+  await mock.connect({ robotId: '001', telemetryIntervalMs: 0 });
+
+  // Begin mission expecting 2 chunks
+  const b1 = await mock.sendCommand('MISSION_BEGIN', {
+    missionId: 'msn-order-1', totalWaypoints: 7, totalChunks: 2, startX: 10, startY: 10, startYaw: 0, forceOverwrite: false
+  });
+  assert.equal(b1.ok, true);
+
+  // Out-of-order chunkIndex (1 before 0) must be rejected
+  const badOrder = await mock.sendCommand('MISSION_CHUNK', {
+    missionId: 'msn-order-1', chunkIndex: 1, waypoints: [[20, 20]]
+  });
+  assert.equal(badOrder.ok, false);
+  assert.equal(badOrder.ack.code, 'INVALID_CHUNK_ORDER');
+
+  // Wrong missionId must be rejected
+  const badId = await mock.sendCommand('MISSION_CHUNK', {
+    missionId: 'msn-wrong', chunkIndex: 0, waypoints: [[15, 15]]
+  });
+  assert.equal(badId.ok, false);
+  assert.equal(badId.ack.code, 'MISSION_ID_MISMATCH');
+
+  // Valid chunks followed by bad checksum must be rejected without overwriting active mission
+  await mock.sendCommand('MISSION_CHUNK', {
+    missionId: 'msn-order-1', chunkIndex: 0, waypoints: [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6]]
+  });
+  await mock.sendCommand('MISSION_CHUNK', {
+    missionId: 'msn-order-1', chunkIndex: 1, waypoints: [[7, 7]]
+  });
+  const badCrc = await mock.sendCommand('MISSION_COMMIT', {
+    missionId: 'msn-order-1', checksum: 99999
+  });
+  assert.equal(badCrc.ok, false);
+  assert.equal(badCrc.ack.code, 'CHECKSUM_MISMATCH');
+  assert.equal(mock.device.activeMission, null);
+
+  await mock.disconnect();
+
+  // Verify generated ESP32 MQTT firmware contains full validation hooks
+  const { planResult, params } = getBaselinePlan();
+  const espMqtt = createDefaultHardwareConfig('esp32-devkit');
+  espMqtt.components.communication = 'comm-mqtt-esp32';
+  const gen = generateMultiMcuFirmware({ hwConfig: espMqtt, planResult, params, startHeading: DEFAULT_HEADING });
+  assert.equal(gen.ok, true);
+  assert.ok(gen.code.includes('extractJsonInt64'));
+  assert.ok(gen.code.includes('validateCommandFreshness'));
+  assert.ok(gen.code.includes('computeMissionChecksum'));
+  assert.ok(gen.code.includes('INVALID_CHUNK_ORDER'));
+  assert.ok(gen.code.includes('MISSION_ID_MISMATCH'));
+  assert.ok(gen.code.includes('CHECKSUM_MISMATCH'));
+});
+
 console.log(`ALL ${results.length} MQTT WIRELESS & PROTOCOL TESTS PASSED:`);
 for (const r of results) {
   console.log(`  [PASS] ${r.name}`);

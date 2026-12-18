@@ -56,15 +56,55 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
 
     // Seed sequence at 100ms resolution (fits 32-bit signed long on ESP32) so rapid reloads stay monotonic
     this.seq = Math.max(0, Math.floor(Date.now() / 100) - 17000000000);
-    this.pendingAcks = new Map(); // cmdId -> { sentAt, cmd, resolve }
+    this.pendingAcks = new Map(); // cmdId -> { cmdId, cmd, seq, sentAt, timeoutMs, status, timer }
+    this.completedAcks = new Map(); // cmdId -> { status, settledAt, ack }
+    this.lastCommandState = null;
+    this.defaultAckTimeoutMs = options.ackTimeoutMs ?? 3000;
+    this.telemetryStaleMs = options.telemetryStaleMs ?? 3500;
     this.lastLatencyMs = null;
     this.lastMessageAt = null;
+    this.lastTelemetryAt = null;
+    this.lastTelemetry = null;
     this.lastStatus = null;
     this.reconnectTimer = null;
     this.manualDisconnect = false;
   }
 
-  connectionState() {
+  getTelemetryHealth(nowMs = Date.now()) {
+    if (!this.lastTelemetryAt) return 'missing';
+    return (nowMs - this.lastTelemetryAt <= this.telemetryStaleMs) ? 'fresh' : 'stale';
+  }
+
+  getDeviceState(nowMs = Date.now()) {
+    if (!this.connected) return 'offline';
+    const telHealth = this.getTelemetryHealth(nowMs);
+    if (telHealth === 'fresh') return 'online';
+    if (this.lastStatus) {
+      if (!this.lastStatus.online) return 'offline';
+      if (this.lastStatus.stale) return 'stale';
+      return telHealth === 'stale' ? 'stale' : 'online';
+    }
+    return telHealth === 'stale' ? 'stale' : 'offline';
+  }
+
+  getBrokerState() {
+    if (this.connected) return 'connected';
+    if (this.reconnectState.active) return 'reconnecting';
+    if (this.authState === 'authenticating') return 'connecting';
+    return 'disconnected';
+  }
+
+  getRobotState() {
+    if (!this.lastTelemetry) return 'UNKNOWN';
+    if (this.lastTelemetry.fault === 'ESTOP') return 'ESTOP';
+    return this.lastTelemetry.navState || (this.lastTelemetry.armed ? 'ARMED_IDLE' : 'DISARMED');
+  }
+
+  connectionState(nowMs = Date.now()) {
+    const brokerState = this.getBrokerState();
+    const telemetryHealth = this.getTelemetryHealth(nowMs);
+    const deviceState = this.getDeviceState(nowMs);
+    const robotState = this.getRobotState();
     // Deliberately excludes #password so credentials can never leak via state inspection
     return {
       connected: this.connected,
@@ -77,13 +117,20 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
       clientId: this.clientId,
       authState: this.authState,
       subscriptionState: this.subscriptionState,
+      brokerState,
+      deviceState,
+      telemetryHealth,
+      robotState,
       reconnectAttempts: this.reconnectState.attempts,
       reconnecting: this.reconnectState.active,
       nextReconnectDelayMs: this.reconnectState.nextDelayMs,
       lastLatencyMs: this.lastLatencyMs,
       lastMessageAt: this.lastMessageAt,
-      deviceOnline: this.lastStatus ? (this.lastStatus.online && !this.lastStatus.stale) : false,
-      deviceStatusStale: this.lastStatus ? this.lastStatus.stale : false
+      lastTelemetryAt: this.lastTelemetryAt,
+      pendingAckCount: this.pendingAcks.size,
+      lastCommandState: this.lastCommandState ? { ...this.lastCommandState } : null,
+      deviceOnline: deviceState === 'online',
+      deviceStatusStale: deviceState === 'stale' || Boolean(this.lastStatus?.stale)
     };
   }
 
@@ -210,6 +257,7 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
         const wasConnected = this.connected;
         this.connected = false;
         this.subscriptionState = 'unsubscribed';
+        this.#clearAllPendingAcks('cancelled', 'Koneksi broker terputus sebelum ACK diterima.');
         if (this.manualDisconnect) {
           this.mode = TRANSPORT_MODES.OFFLINE;
           this.authState = 'unauthenticated';
@@ -288,7 +336,10 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
     });
   }
 
-  async sendCommand(cmd, args = {}, { ttlMs = DEFAULT_EMQX_CONFIG.defaultTtlMs } = {}) {
+  async sendCommand(cmd, args = {}, {
+    ttlMs = DEFAULT_EMQX_CONFIG.defaultTtlMs,
+    ackTimeoutMs = this.defaultAckTimeoutMs
+  } = {}) {
     if (!this.connected) {
       return { ok: false, error: 'MQTT tidak terhubung ke broker.' };
     }
@@ -302,15 +353,130 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
 
     const opts = getPublishOptionsForTopic('cmd');
     const serialized = JSON.stringify(envelope);
-    this.pendingAcks.set(envelope.cmdId, { sentAt: Date.now(), cmd: envelope.cmd });
+    const sentAt = Date.now();
+    const resolvedTimeout = Math.max(250, Number(ackTimeoutMs) || this.defaultAckTimeoutMs);
+    const timer = setTimeout(() => this.#handleAckTimeout(envelope.cmdId), resolvedTimeout);
+    if (typeof timer?.unref === 'function') timer.unref();
+
+    const pendingEntry = {
+      cmdId: envelope.cmdId,
+      cmd: envelope.cmd,
+      seq: envelope.seq,
+      sentAt,
+      timeoutMs: resolvedTimeout,
+      status: 'sending',
+      timer
+    };
+    this.pendingAcks.set(envelope.cmdId, pendingEntry);
+    if (envelope.cmd !== 'PING') {
+      this.lastCommandState = {
+        cmdId: envelope.cmdId,
+        cmd: envelope.cmd,
+        status: 'sending',
+        latencyMs: null,
+        code: 'SENDING',
+        message: 'Menunggu ACK perangkat...',
+        updatedAt: sentAt
+      };
+    }
+    this.#emit({
+      type: 'command_state',
+      state: {
+        cmdId: envelope.cmdId,
+        cmd: envelope.cmd,
+        status: 'sending',
+        sentAt,
+        timeoutMs: resolvedTimeout
+      }
+    });
     this.#emit({ type: 'tx', topic: this.topics.cmd, raw: serialized, envelope });
 
     const pub = await this.publish(this.topics.cmd, serialized, opts);
     if (!pub.ok) {
+      clearTimeout(timer);
       this.pendingAcks.delete(envelope.cmdId);
+      this.#recordCompletedAck(envelope.cmdId, 'rejected', null);
+      if (envelope.cmd !== 'PING') {
+        this.lastCommandState = {
+          cmdId: envelope.cmdId,
+          cmd: envelope.cmd,
+          status: 'rejected',
+          latencyMs: null,
+          code: 'PUBLISH_FAILED',
+          message: pub.error,
+          updatedAt: Date.now()
+        };
+      }
+      this.#emit({
+        type: 'command_state',
+        state: {
+          cmdId: envelope.cmdId,
+          cmd: envelope.cmd,
+          status: 'rejected',
+          code: 'PUBLISH_FAILED',
+          message: pub.error
+        }
+      });
       return pub;
     }
-    return { ok: true, cmdId: envelope.cmdId, seq: envelope.seq, envelope };
+    return {
+      ok: true,
+      published: true,
+      ackPending: true,
+      cmdId: envelope.cmdId,
+      seq: envelope.seq,
+      envelope
+    };
+  }
+
+  #recordCompletedAck(cmdId, status, ack) {
+    this.completedAcks.set(cmdId, { status, settledAt: Date.now(), ack });
+    if (this.completedAcks.size > 64) {
+      const oldestKey = this.completedAcks.keys().next().value;
+      if (oldestKey !== undefined) this.completedAcks.delete(oldestKey);
+    }
+  }
+
+  #handleAckTimeout(cmdId) {
+    const pending = this.pendingAcks.get(cmdId);
+    if (!pending) return;
+    this.pendingAcks.delete(cmdId);
+    this.#recordCompletedAck(cmdId, 'timeout', null);
+    const now = Date.now();
+    const state = {
+      cmdId: pending.cmdId,
+      cmd: pending.cmd,
+      status: 'timeout',
+      latencyMs: now - pending.sentAt,
+      code: 'ACK_TIMEOUT',
+      message: `Perangkat tidak merespons ACK dalam ${pending.timeoutMs} ms.`,
+      updatedAt: now
+    };
+    if (pending.cmd !== 'PING') {
+      this.lastCommandState = state;
+    }
+    this.#emit({ type: 'command_state', state });
+  }
+
+  #clearAllPendingAcks(status = 'cancelled', reason = 'Dibatalkan saat disconnect.') {
+    const now = Date.now();
+    for (const [cmdId, pending] of this.pendingAcks.entries()) {
+      clearTimeout(pending.timer);
+      this.#recordCompletedAck(cmdId, status, null);
+      this.#emit({
+        type: 'command_state',
+        state: {
+          cmdId: pending.cmdId,
+          cmd: pending.cmd,
+          status,
+          latencyMs: now - pending.sentAt,
+          code: status.toUpperCase(),
+          message: reason,
+          updatedAt: now
+        }
+      });
+    }
+    this.pendingAcks.clear();
   }
 
   async transferMission({ waypoints, startPose, forceOverwrite = false, ackTimeoutMs = 1500 }) {
@@ -411,7 +577,10 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
     this.authState = 'unauthenticated';
     this.subscriptionState = 'unsubscribed';
     this.reconnectState = { attempts: 0, active: false, nextDelayMs: 0 };
-    this.pendingAcks.clear();
+    this.#clearAllPendingAcks('cancelled', 'Koneksi MQTT diputus sebelum ACK diterima.');
+    this.lastTelemetry = null;
+    this.lastTelemetryAt = null;
+    this.lastStatus = null;
 
     if (wasConnected && !silent) {
       this.#emit({
@@ -432,6 +601,8 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
     if (topic === this.topics.telemetry) {
       const res = parseMqttTelemetry(raw, 'mqtt_hardware');
       if (res.ok) {
+        this.lastTelemetry = res.telemetry;
+        this.lastTelemetryAt = Date.now();
         this.#emit({ type: 'rx', topic, raw, parsed: res.telemetry });
       } else {
         this.#emit({ type: 'error', message: `Malformed telemetry: ${res.error}` });
@@ -441,20 +612,73 @@ export class MqttWirelessTransport extends BaseTransportAdapter {
 
     if (topic === this.topics.ack) {
       const res = parseMqttAck(raw);
-      if (res.ok) {
-        const pending = this.pendingAcks.get(res.ack.cmdId);
-        if (pending) {
-          this.lastLatencyMs = Math.max(0, Date.now() - pending.sentAt);
-          this.pendingAcks.delete(res.ack.cmdId);
+      if (!res.ok) {
+        this.#emit({ type: 'error', message: `Malformed ACK: ${res.error}` });
+        return;
+      }
+      const { ack } = res;
+      const pending = this.pendingAcks.get(ack.cmdId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        const latencyMs = Math.max(0, Date.now() - pending.sentAt);
+        this.lastLatencyMs = latencyMs;
+        this.pendingAcks.delete(ack.cmdId);
+        const status = ack.ok ? 'acknowledged' : 'rejected';
+        this.#recordCompletedAck(ack.cmdId, status, ack);
+        const cmdState = {
+          cmdId: ack.cmdId,
+          cmd: ack.cmd || pending.cmd,
+          status,
+          latencyMs,
+          code: ack.code,
+          message: ack.message,
+          updatedAt: Date.now()
+        };
+        if (pending.cmd !== 'PING' || !ack.ok) {
+          this.lastCommandState = cmdState;
         }
+        this.#emit({ type: 'command_state', state: cmdState });
         this.#emit({
           type: 'ack',
           topic,
           raw,
-          parsed: res.ack,
-          latencyMs: this.lastLatencyMs
+          parsed: ack,
+          latencyMs
         });
+        return;
       }
+
+      const prev = this.completedAcks.get(ack.cmdId);
+      if (prev) {
+        if (prev.status === 'timeout') {
+          this.#emit({
+            type: 'late_ack',
+            topic,
+            raw,
+            parsed: ack,
+            message: `ACK terlambat diterima untuk ${ack.cmdId} (${ack.code}) setelah timeout.`
+          });
+        } else {
+          this.#emit({
+            type: 'duplicate_ack',
+            topic,
+            raw,
+            parsed: ack,
+            message: `ACK duplikat diabaikan untuk ${ack.cmdId} (${ack.code}).`
+          });
+        }
+        return;
+      }
+
+      // Unsolicited/unknown cmdId ACK (e.g. from another client or before local tracking)
+      this.#emit({
+        type: 'ack',
+        topic,
+        raw,
+        parsed: ack,
+        latencyMs: null,
+        unmatched: true
+      });
       return;
     }
 
@@ -565,13 +789,22 @@ export class MockMqttTransport extends BaseTransportAdapter {
     this.seenCmdIds = new Set();
     this.lastLatencyMs = 12;
     this.lastMessageAt = null;
+    this.lastTelemetryAt = null;
+    this.lastCommandState = null;
+    this.telemetryStaleMs = options.telemetryStaleMs ?? 3500;
     this.telemetryTimer = null;
     this.subscriptions = new Set();
 
     this.device = null;
   }
 
-  connectionState() {
+  connectionState(nowMs = Date.now()) {
+    const telemetryHealth = !this.lastTelemetryAt
+      ? 'missing'
+      : ((nowMs - this.lastTelemetryAt <= this.telemetryStaleMs) ? 'fresh' : 'stale');
+    const robotState = !this.device
+      ? 'UNKNOWN'
+      : (this.device.fault === 'ESTOP' ? 'ESTOP' : this.device.navState);
     return {
       connected: this.connected,
       mode: this.mode,
@@ -582,11 +815,18 @@ export class MockMqttTransport extends BaseTransportAdapter {
       clientId: this.clientId,
       authState: this.connected ? 'authenticated' : 'unauthenticated',
       subscriptionState: this.connected ? 'subscribed' : 'unsubscribed',
+      brokerState: this.connected ? 'connected' : 'disconnected',
+      deviceState: this.connected ? 'online' : 'offline',
+      telemetryHealth: this.connected ? telemetryHealth : 'missing',
+      robotState,
       reconnectAttempts: 0,
       reconnecting: false,
       nextReconnectDelayMs: 0,
       lastLatencyMs: this.connected ? this.lastLatencyMs : null,
       lastMessageAt: this.lastMessageAt,
+      lastTelemetryAt: this.lastTelemetryAt,
+      pendingAckCount: 0,
+      lastCommandState: this.lastCommandState ? { ...this.lastCommandState } : null,
       deviceOnline: this.connected,
       deviceStatusStale: false
     };
@@ -646,6 +886,7 @@ export class MockMqttTransport extends BaseTransportAdapter {
     });
 
     this.#emitStatus(true, 'boot');
+    this.#emitTelemetry();
 
     if (telemetryIntervalMs > 0) {
       this.telemetryTimer = setInterval(() => {
@@ -693,6 +934,19 @@ export class MockMqttTransport extends BaseTransportAdapter {
     const raw = JSON.stringify(envelope);
     this.onEvent({ type: 'tx', topic: this.topics.cmd, raw, envelope });
     const deviceRes = this.#processDeviceCommand(raw);
+    const cmdStatus = deviceRes.ok ? 'acknowledged' : 'rejected';
+    if (envelope.cmd !== 'PING' || !deviceRes.ok) {
+      this.lastCommandState = {
+        cmdId: envelope.cmdId,
+        cmd: envelope.cmd,
+        status: cmdStatus,
+        latencyMs: this.lastLatencyMs,
+        code: deviceRes.ack?.code || (deviceRes.ok ? 'OK' : 'REJECTED'),
+        message: deviceRes.ack?.message || deviceRes.error || '',
+        updatedAt: Date.now()
+      };
+    }
+    this.onEvent({ type: 'command_state', state: this.lastCommandState });
     return { ok: deviceRes.ok, cmdId: envelope.cmdId, seq: envelope.seq, ack: deviceRes.ack, error: deviceRes.error };
   }
 
@@ -809,22 +1063,27 @@ export class MockMqttTransport extends BaseTransportAdapter {
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'MANUAL_OK', `L=${args.lPwm} R=${args.rPwm}`) };
     }
     if (cmd === 'MISSION_BEGIN') {
-      if ((d.navState === 'MOVING' || d.navState === 'TURNING') && !args.forceOverwrite) {
+      if ((d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'MANUAL') && !args.forceOverwrite) {
         return { ok: false, error: 'MISSION_ACTIVE', ack: this.#emitAck(cmdId, cmd, false, 'MISSION_ACTIVE', 'Cannot overwrite active mission without explicit authorization.') };
       }
       d.stagingMission = {
         missionId: args.missionId,
         totalWaypoints: args.totalWaypoints,
         totalChunks: args.totalChunks,
+        nextChunk: 0,
         chunks: new Map()
       };
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'MISSION_READY', `Staging ${args.missionId}`) };
     }
     if (cmd === 'MISSION_CHUNK') {
       if (!d.stagingMission || d.stagingMission.missionId !== args.missionId) {
-        return { ok: false, error: 'NO_STAGING_MISSION', ack: this.#emitAck(cmdId, cmd, false, 'NO_STAGING_MISSION', 'Unknown missionId.') };
+        return { ok: false, error: 'MISSION_ID_MISMATCH', ack: this.#emitAck(cmdId, cmd, false, 'MISSION_ID_MISMATCH', 'Unknown or mismatched missionId.') };
+      }
+      if (args.chunkIndex !== d.stagingMission.nextChunk || args.chunkIndex >= d.stagingMission.totalChunks) {
+        return { ok: false, error: 'INVALID_CHUNK_ORDER', ack: this.#emitAck(cmdId, cmd, false, 'INVALID_CHUNK_ORDER', `Expected chunk ${d.stagingMission.nextChunk}, got ${args.chunkIndex}.`) };
       }
       d.stagingMission.chunks.set(args.chunkIndex, args.waypoints);
+      d.stagingMission.nextChunk += 1;
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'CHUNK_OK', `Chunk ${args.chunkIndex + 1}/${d.stagingMission.totalChunks}`) };
     }
     if (cmd === 'MISSION_COMMIT') {
@@ -890,6 +1149,7 @@ export class MockMqttTransport extends BaseTransportAdapter {
   #emitTelemetry() {
     if (!this.device) return;
     this.lastMessageAt = Date.now();
+    this.lastTelemetryAt = this.lastMessageAt;
     const d = this.device;
     const telObj = {
       v: '1.0',

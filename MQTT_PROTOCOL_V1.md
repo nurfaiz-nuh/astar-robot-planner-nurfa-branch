@@ -95,3 +95,11 @@ Unavailable sensor fields are omitted or `null` rather than fabricated. Mock tel
 ## 5. Retained Status & Stale Detection (`.../status`)
 
 On connect, the ESP32 publishes a retained online status and registers a Last Will and Testament (LWT) offline payload (`"online": false, "state": "offline", "reason": "lwt"`). The browser checks epoch timestamps against `staleStatusThresholdMs` (15 s) to flag stale retained online messages.
+
+## 6. Hardened Validation & ACK Lifecycle (Protocol v1.0)
+
+- **Timestamp & Staleness on ESP32:** `issuedAt` (64-bit Unix epoch ms) and `ttlMs` (`250..60000` ms) are validated on every command. If ESP32 has not yet acquired NTP epoch time (`time(nullptr) < 1700000000`), the firmware anchors a relative host-clock offset on the first valid command of the session and rejects stale/replayed commands (`EXPIRED_COMMAND`).
+- **Duplicate & Sequence Ordering:** `cmdId` deduplication (`DUPLICATE_COMMAND`) is evaluated before monotonic sequence checks (`INVALID_SEQUENCE`), matching the JavaScript validator.
+- **Staged Mission Transfer Validation:** `MISSION_BEGIN` validates `missionId`, `totalWaypoints` (`1..48`), and `totalChunks`; `MISSION_CHUNK` enforces `missionId` match (`MISSION_ID_MISMATCH`), strict sequential `chunkIndex` order (`INVALID_CHUNK_ORDER`), and max 6 waypoints per chunk; `MISSION_COMMIT` verifies chunk completeness and final `checksum` (`CHECKSUM_MISMATCH`) before atomically replacing the active mission.
+- **Per-Command ACK Tracking (`pendingAcks`):** Each browser command tracks individual timeout timers (`sending` → `acknowledged` | `rejected` | `timeout` | `cancelled`), ignores duplicate ACKs (`duplicate_ack`), flags late ACKs after timeout (`late_ack`), and clears all timers on disconnect.
+- **4-State Connection Model:** The UI separates **Broker Connection**, **Device Connection**, **Telemetry Health** (`fresh` ≤ 3.5 s / `stale` / `missing`), and **Robot State**. `ARM`, `GO`, and `MANUAL` (WASD) are disabled unless the device is online and telemetry is fresh; `E-STOP` remains available independently of telemetry freshness.

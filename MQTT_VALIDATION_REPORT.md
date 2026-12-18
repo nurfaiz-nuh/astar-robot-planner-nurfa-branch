@@ -76,3 +76,17 @@ Total: **45 / 45 PASS** (0 failures):
 1. **Live EMQX Cloud Broker Connectivity (`NOT TESTED`):** Real credentials were neither requested nor used during automated verification. Live WSS (`8084`) and MQTTS (`8883`) handshakes against `y0a61260.ala.asia-southeast1.emqxsl.com` must be verified manually with valid session passwords.
 2. **Physical ESP32 Hardware & Motors (`NOT TESTED`):** No firmware was flashed and no physical motors were energized. All physical wiring, voltage level shifting (5V→3.3V on ultrasonic `ECHO`), motor polarity, encoder PPR, and obstacle stops must be verified on lifted wheels before ground operation.
 3. **ESP32-C3 / ESP32-C6 Local Compilation:** Blocked by missing `bootloader_qio_80m.elf` in the local `esp32:esp32 3.3.12` SDK cache; reinstalling/repairing the `esp32:esp32` board package is required to compile C3/C6 locally.
+
+---
+
+## 6. Integration Hardening Verification (Branch `hardening/integration-quality`)
+
+- **Automated Regression (`npm test`):** **48 / 48 PASS** (9 planning, 10 simulation, 12 hardware/serial, 11 MQTT wireless/protocol including `pendingAcks` lifecycle, 4-state health separation, and strict mission transfer validation, 6 project/report/deployment).
+- **ESP32 Hardened Firmware Compilation (`arduino-cli compile --fqbn esp32:esp32:esp32`):** **PASS (exit code 0)** — Flash `1,113,538 bytes` (84%), Global RAM `56,096 bytes` (17%).
+- **Playwright CLI Browser Verification (`#monitor`, desktop & `390×844` mobile):**
+  - Default AVR board (`Arduino Nano`) disables `MQTT Wireless (WSS)` and shows compatibility notice (`avrMqttDisabled: true`, `compatVisible: true`).
+  - Switching to ESP32 enables `MQTT Wireless (WSS)` (`espMqttDisabled: false`).
+  - `Mock MQTT (Offline)` shows 4-state strip (`Terhubung`, `Online`, `Fresh`, `DISARMED`), enables `ARM` while keeping `GO` disabled until armed; clicking `ARM` + `W` yields `MANUAL` state and `MANUAL (...) — Diterima (ACK) [MANUAL_OK] · 12 ms`.
+  - Mobile `390×844`: zero horizontal overflow (`scrollW: 390`, `innerW: 390`).
+  - Console: `0` errors, `0` warnings.
+- **Secrets Remediation:** `firmware/Arduino IDE/astar_robot_esp32-devkit_mqtt/astar_secrets.h` untracked from Git index and `**/astar_secrets.h` added to `.gitignore`. Credential rotation and git history scrub remain required before public release.

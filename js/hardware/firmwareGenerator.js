@@ -432,6 +432,7 @@ function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planRe
 #include <ArduinoOTA.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 #include "astar_secrets.h"
 
 #define FW_VERSION "4.1.0-MQTT"
@@ -467,6 +468,7 @@ const uint32_t COMM_TO_MS = ${Math.max(5000, Number(safety.commTimeoutMs) || 500
 const uint32_t HOST_CMD_TO_MS = ${Math.max(30000, (Number(safety.commTimeoutMs) || 5000) * 3)}UL;
 const uint32_t BAUD_RATE  = ${safety.baudRate ?? 115200}UL;
 const uint8_t MAX_WAYPOINTS = 48;
+const uint8_t MAX_WAYPOINTS_PER_CHUNK = 6;
 
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
 enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
@@ -518,7 +520,12 @@ char gActiveMissionId[32] = "boot-plan";
 Waypoint2D gStagingWaypoints[MAX_WAYPOINTS];
 uint8_t gStagingCount = 0;
 uint8_t gStagingExpected = 0;
+uint8_t gStagingExpectedChunks = 0;
+uint8_t gStagingNextChunk = 0;
 char gStagingMissionId[32] = "";
+bool gHostClockAnchored = false;
+int64_t gHostEpochOffsetMs = 0;
+int64_t gLastIssuedAtMs = 0;
 
 const float START_X_CM = ${startX}f;
 const float START_Y_CM = ${startY}f;
@@ -714,6 +721,62 @@ bool extractJsonLong(const char* json, const char* key, long& out) {
   return true;
 }
 
+bool extractJsonInt64(const char* json, const char* key, int64_t& out) {
+  char pat[32]; snprintf(pat, sizeof(pat), "\\"%s\\":", key);
+  const char* p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  while (*p == ' ') p++;
+  if (!(*p == '-' || (*p >= '0' && *p <= '9'))) return false;
+  out = strtoll(p, nullptr, 10);
+  return true;
+}
+
+long computeMissionChecksum(const Waypoint2D* wps, uint8_t count) {
+  long sum = 0;
+  for (uint8_t i = 0; i < count; i++) {
+    long x10 = lroundf(wps[i].xCm * 10.0f);
+    long y10 = lroundf(wps[i].yCm * 10.0f);
+    sum = (sum + (long)(i + 1) * 31L + x10 * 7L + y10 * 13L) % 65535L;
+  }
+  return sum < 0 ? -sum : sum;
+}
+
+void clearStagingMission() {
+  gStagingCount = 0;
+  gStagingExpected = 0;
+  gStagingExpectedChunks = 0;
+  gStagingNextChunk = 0;
+  gStagingMissionId[0] = '\\0';
+}
+
+bool validateCommandFreshness(int64_t issuedAtMs, long ttlMs) {
+  if (issuedAtMs <= 0) return false;
+  time_t nowSec = time(nullptr);
+  if (nowSec >= 1700000000L) {
+    int64_t nowEpochMs = (int64_t)nowSec * 1000LL;
+    int64_t ageMs = nowEpochMs - issuedAtMs;
+    if (ageMs > (int64_t)ttlMs || ageMs < -5000LL) return false;
+    return true;
+  }
+  int64_t localMs = (int64_t)millis();
+  if (!gHostClockAnchored) {
+    gHostEpochOffsetMs = issuedAtMs - localMs;
+    gHostClockAnchored = true;
+    gLastIssuedAtMs = issuedAtMs;
+    return true;
+  }
+  int64_t estNowMs = localMs + gHostEpochOffsetMs;
+  int64_t ageMs = estNowMs - issuedAtMs;
+  if (ageMs > (int64_t)ttlMs + 1500LL) return false;
+  if (issuedAtMs + (int64_t)ttlMs < gLastIssuedAtMs) return false;
+  if (ageMs < 0) {
+    gHostEpochOffsetMs = issuedAtMs - localMs;
+  }
+  if (issuedAtMs > gLastIssuedAtMs) gLastIssuedAtMs = issuedAtMs;
+  return true;
+}
+
 bool isDuplicateCmdId(const char* id) {
   for (uint8_t i = 0; i < gSeenCount; i++) {
     if (strcmp(gSeenIds[i], id) == 0) return true;
@@ -738,22 +801,27 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
 
   char ver[12] = "", cmdId[32] = "", cmd[24] = "";
   long seq = 0, ttlMs = 0;
+  int64_t issuedAtMs = 0;
   if (!extractJsonStr(msg, "v", ver, sizeof(ver)) || strcmp(ver, MQTT_PROTO_VER) != 0) {
     publishAck("unknown", "REJECTED", false, "UNSUPPORTED_VERSION", "Unsupported protocol version"); return;
   }
   if (!extractJsonStr(msg, "cmdId", cmdId, sizeof(cmdId)) || !extractJsonStr(msg, "cmd", cmd, sizeof(cmd))) {
     publishAck("unknown", "REJECTED", false, "MALFORMED_PAYLOAD", "Missing cmdId or cmd"); return;
   }
+  if (isDuplicateCmdId(cmdId)) {
+    publishAck(cmdId, cmd, false, "DUPLICATE_COMMAND", "Duplicate cmdId rejected"); return;
+  }
   if (!extractJsonLong(msg, "seq", seq) || seq <= 0 || seq <= gLastSeq) {
     Serial.print(F("[MQTT REJECT] INVALID_SEQUENCE seq=")); Serial.print(seq);
     Serial.print(F(" last=")); Serial.println(gLastSeq);
     publishAck(cmdId, cmd, false, "INVALID_SEQUENCE", "Non-monotonic sequence"); return;
   }
-  if (!extractJsonLong(msg, "ttlMs", ttlMs) || ttlMs < 250 || ttlMs > 60000) {
-    publishAck(cmdId, cmd, false, "INVALID_TIMING", "Invalid ttlMs"); return;
+  if (!extractJsonInt64(msg, "issuedAt", issuedAtMs) || !extractJsonLong(msg, "ttlMs", ttlMs) || ttlMs < 250 || ttlMs > 60000) {
+    publishAck(cmdId, cmd, false, "INVALID_TIMING", "Invalid issuedAt or ttlMs"); return;
   }
-  if (isDuplicateCmdId(cmdId)) {
-    publishAck(cmdId, cmd, false, "DUPLICATE_COMMAND", "Duplicate cmdId rejected"); return;
+  if (!validateCommandFreshness(issuedAtMs, ttlMs)) {
+    Serial.println(F("[MQTT REJECT] EXPIRED_COMMAND"));
+    publishAck(cmdId, cmd, false, "EXPIRED_COMMAND", "Stale or expired command rejected"); return;
   }
 
   gLastSeq = seq;
@@ -814,41 +882,99 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     }
     publishAck(cmdId, cmd, true, "MANUAL_OK", "Manual drive active");
   } else if (strcmp(cmd, "MISSION_BEGIN") == 0) {
-    if (gState == NAV_MOVING || gState == NAV_TURNING) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
       publishAck(cmdId, cmd, false, "MISSION_ACTIVE", "Cannot overwrite active mission while moving");
       return;
     }
-    long totalWp = 0;
-    if (!extractJsonStr(msg, "missionId", gStagingMissionId, sizeof(gStagingMissionId)) || !extractJsonLong(msg, "totalWaypoints", totalWp) || totalWp < 1 || totalWp > MAX_WAYPOINTS) {
-      publishAck(cmdId, cmd, false, "MISSING_ARGUMENTS", "Invalid missionId or totalWaypoints");
+    char reqMissionId[32] = "";
+    long totalWp = 0, totalChunks = 0;
+    if (!extractJsonStr(msg, "missionId", reqMissionId, sizeof(reqMissionId)) || reqMissionId[0] == '\\0' ||
+        !extractJsonLong(msg, "totalWaypoints", totalWp) || totalWp < 1 || totalWp > MAX_WAYPOINTS ||
+        !extractJsonLong(msg, "totalChunks", totalChunks) || totalChunks < 1 || totalChunks > MAX_WAYPOINTS) {
+      publishAck(cmdId, cmd, false, "MISSING_ARGUMENTS", "Invalid missionId, totalWaypoints, or totalChunks");
       return;
     }
-    gStagingCount = 0;
+    clearStagingMission();
+    strncpy(gStagingMissionId, reqMissionId, sizeof(gStagingMissionId) - 1);
+    gStagingMissionId[sizeof(gStagingMissionId) - 1] = '\\0';
     gStagingExpected = (uint8_t)totalWp;
+    gStagingExpectedChunks = (uint8_t)totalChunks;
+    gStagingNextChunk = 0;
     publishAck(cmdId, cmd, true, "MISSION_READY", gStagingMissionId);
   } else if (strcmp(cmd, "MISSION_CHUNK") == 0) {
+    if (gStagingExpected == 0 || gStagingMissionId[0] == '\\0') {
+      publishAck(cmdId, cmd, false, "NO_STAGING_MISSION", "Call MISSION_BEGIN first");
+      return;
+    }
+    char chunkMissionId[32] = "";
+    long chunkIdx = -1;
+    if (!extractJsonStr(msg, "missionId", chunkMissionId, sizeof(chunkMissionId)) || strcmp(chunkMissionId, gStagingMissionId) != 0) {
+      publishAck(cmdId, cmd, false, "MISSION_ID_MISMATCH", "Chunk missionId does not match staging mission");
+      return;
+    }
+    if (!extractJsonLong(msg, "chunkIndex", chunkIdx) || chunkIdx != (long)gStagingNextChunk || chunkIdx >= (long)gStagingExpectedChunks) {
+      publishAck(cmdId, cmd, false, "INVALID_CHUNK_ORDER", "Unexpected chunkIndex order");
+      return;
+    }
     const char* arr = strstr(msg, "\\"waypoints\\":[");
-    if (!arr || gStagingExpected == 0) { publishAck(cmdId, cmd, false, "NO_STAGING_MISSION", "Call MISSION_BEGIN first"); return; }
+    if (!arr) { publishAck(cmdId, cmd, false, "MISSING_ARGUMENTS", "Missing waypoints array"); return; }
     arr = strchr(arr, '[');
-    while (arr && gStagingCount < gStagingExpected) {
+    Waypoint2D tempWps[MAX_WAYPOINTS_PER_CHUNK];
+    uint8_t parsedInChunk = 0;
+    while (arr) {
       const char* pair = strchr(arr + 1, '[');
       if (!pair) break;
       float wx = 0.0f, wy = 0.0f;
-      if (sscanf(pair, "[%f,%f]", &wx, &wy) == 2) {
-        gStagingWaypoints[gStagingCount++] = {wx, wy};
+      if (sscanf(pair, "[%f,%f]", &wx, &wy) != 2 || !isfinite(wx) || !isfinite(wy)) {
+        publishAck(cmdId, cmd, false, "MALFORMED_WAYPOINT", "Invalid waypoint coordinate");
+        return;
       }
+      if (parsedInChunk >= MAX_WAYPOINTS_PER_CHUNK) {
+        publishAck(cmdId, cmd, false, "CHUNK_TOO_LARGE", "Chunk exceeds max waypoints per chunk");
+        return;
+      }
+      tempWps[parsedInChunk++] = {wx, wy};
       arr = strchr(pair, ']');
     }
+    if (parsedInChunk == 0 || (uint16_t)gStagingCount + parsedInChunk > gStagingExpected) {
+      publishAck(cmdId, cmd, false, "WAYPOINT_COUNT_MISMATCH", "Chunk waypoint count out of bounds");
+      return;
+    }
+    for (uint8_t i = 0; i < parsedInChunk; i++) {
+      gStagingWaypoints[gStagingCount++] = tempWps[i];
+    }
+    gStagingNextChunk++;
     publishAck(cmdId, cmd, true, "CHUNK_OK", "Waypoints buffered");
   } else if (strcmp(cmd, "MISSION_COMMIT") == 0) {
-    if (gStagingExpected == 0 || gStagingCount != gStagingExpected) {
-      publishAck(cmdId, cmd, false, "INCOMPLETE_MISSION", "Waypoint count mismatch");
+    if (gStagingExpected == 0 || gStagingMissionId[0] == '\\0') {
+      publishAck(cmdId, cmd, false, "NO_STAGING_MISSION", "No staged mission to commit");
+      return;
+    }
+    char commitMissionId[32] = "";
+    long expectedChecksum = -1;
+    if (!extractJsonStr(msg, "missionId", commitMissionId, sizeof(commitMissionId)) || strcmp(commitMissionId, gStagingMissionId) != 0) {
+      publishAck(cmdId, cmd, false, "MISSION_ID_MISMATCH", "Commit missionId mismatch");
+      return;
+    }
+    if (gStagingNextChunk != gStagingExpectedChunks || gStagingCount != gStagingExpected) {
+      publishAck(cmdId, cmd, false, "INCOMPLETE_MISSION", "Missing chunks or waypoint count mismatch");
+      return;
+    }
+    if (!extractJsonLong(msg, "checksum", expectedChecksum)) {
+      publishAck(cmdId, cmd, false, "MISSING_ARGUMENTS", "Missing mission checksum");
+      return;
+    }
+    long actualChecksum = computeMissionChecksum(gStagingWaypoints, gStagingCount);
+    if (actualChecksum != expectedChecksum) {
+      clearStagingMission();
+      publishAck(cmdId, cmd, false, "CHECKSUM_MISMATCH", "Mission checksum verification failed");
       return;
     }
     for (uint8_t i = 0; i < gStagingCount; i++) gWaypoints[i] = gStagingWaypoints[i];
     gNumWaypoints = gStagingCount;
     strncpy(gActiveMissionId, gStagingMissionId, sizeof(gActiveMissionId) - 1);
-    gStagingExpected = 0; gStagingCount = 0;
+    gActiveMissionId[sizeof(gActiveMissionId) - 1] = '\\0';
+    clearStagingMission();
     publishAck(cmdId, cmd, true, "MISSION_COMMITTED", gActiveMissionId);
   } else {
     publishAck(cmdId, cmd, false, "UNKNOWN_COMMAND", "Unsupported command");
@@ -910,6 +1036,9 @@ void ensureConnectivity(uint32_t nowMs) {
   // Connect with username/password + retained LWT; NEVER auto-ARM or resume movement on reconnect!
   if (gMqtt.connect(clientId, ASTAR_MQTT_USERNAME, ASTAR_MQTT_PASSWORD, gTopicStatus, 1, true, lwtPayload)) {
     gLastSeq = 0; // Reset monotonic session window on clean reconnect
+    gHostClockAnchored = false;
+    gLastIssuedAtMs = 0;
+    clearStagingMission();
     gMqtt.subscribe(gTopicCmd, 1);
     publishStatus(true, "mqtt_connected");
     Serial.println(F("[MQTT] Connected to EMQX Cloud"));

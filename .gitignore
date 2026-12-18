@@ -10,6 +10,7 @@ coverage/
 .env
 .env.*
 !.env.example
+**/astar_secrets.h
 firmware/config/astar_secrets.h
 *.log
 Thumbs.db
