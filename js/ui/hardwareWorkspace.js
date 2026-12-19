@@ -399,6 +399,18 @@ export class HardwareWorkspaceController {
     $('btn-hw-estop').addEventListener('click', () => this.#sendActiveCommand(this.#isMqttActive() ? 'E-STOP' : 'STOP'));
     $('btn-hw-go').addEventListener('click', () => this.#sendActiveCommand('GO'));
     $('btn-hw-clear-fault').addEventListener('click', () => this.#sendActiveCommand('CLEAR_FAULT'));
+    $('btn-hw-cal-imu')?.addEventListener('click', async () => {
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter) return;
+      const startHeadingIdx = typeof this.getPlanContext === 'function' ? this.getPlanContext()?.startHeading : 2;
+      const headingMap = [0, 90, 180, -90];
+      const targetYawDeg = headingMap[startHeadingIdx] ?? 180;
+      showToast(this.toastRegion, { message: 'Mengkalibrasi MPU6050 (~1 detik). Pastikan robot diam total…', tone: 'info' });
+      const res = await adapter.sendCommand('CALIBRATE_IMU', { targetYawDeg });
+      if (res && !res.ok) {
+        showToast(this.toastRegion, { message: `Kalibrasi IMU gagal: ${res.error}`, tone: 'error' });
+      }
+    });
 
     // Manual WASD drive test controls (MQTT mode only, requires ARMED + Fresh telemetry)
     const driveManual = async (dir) => {
@@ -944,6 +956,7 @@ export class HardwareWorkspaceController {
     const canDisarm = conn;
     const canEstop = conn; // Always independent of telemetry freshness/device state
     const canClearFault = conn && (!isMqttConn || deviceState === 'online');
+    const canCalibrateImu = isMqttConn && deviceState === 'online' && !['MOVING', 'TURNING', 'MANUAL'].includes(robotState);
 
     let disabledReason = '';
     if (!conn) {
@@ -979,6 +992,7 @@ export class HardwareWorkspaceController {
       canDisarm,
       canEstop,
       canClearFault,
+      canCalibrateImu,
       disabledReason
     };
   }
@@ -996,6 +1010,7 @@ export class HardwareWorkspaceController {
     $('btn-hw-estop').disabled = !g.canEstop;
     $('btn-hw-go').disabled = !g.canGo;
     $('btn-hw-clear-fault').disabled = !g.canClearFault;
+    if ($('btn-hw-cal-imu')) $('btn-hw-cal-imu').disabled = !g.canCalibrateImu;
 
     for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
       const el = $(id);

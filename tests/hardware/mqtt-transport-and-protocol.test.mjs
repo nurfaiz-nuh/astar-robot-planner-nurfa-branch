@@ -561,6 +561,41 @@ await test('11. Strict mission transfer (chunk order, missionId mismatch, checks
   assert.ok(gen.code.includes('CHECKSUM_MISMATCH'));
 });
 
+await test('12. CALIBRATE_IMU command lifecycle & Dual-Encoder Sync PID in generated ESP32 firmware', async () => {
+  const mock = new MockMqttTransport({ robotId: '001' });
+  await mock.connect();
+  mock.device.yawDeg = 37.5;
+
+  // Allowed when stationary (DISARMED) -> resets yaw to requested targetYawDeg
+  const calOk = await mock.sendCommand('CALIBRATE_IMU', { targetYawDeg: 90 });
+  assert.equal(calOk.ok, true);
+  assert.equal(calOk.ack.code, 'IMU_CALIBRATED');
+  assert.equal(mock.device.yawDeg, 90);
+
+  // Rejected while MOVING
+  await mock.sendCommand('ARM');
+  await mock.sendCommand('GO');
+  const calBlocked = await mock.sendCommand('CALIBRATE_IMU', { targetYawDeg: 180 });
+  assert.equal(calBlocked.ok, false);
+  assert.equal(calBlocked.ack.code, 'ROBOT_MOVING');
+  await mock.disconnect();
+
+  // Verify generated ESP32 Dual-Encoder MQTT firmware contains CALIBRATE_IMU & Dual-Encoder Sync PID
+  const { planResult, params } = getBaselinePlan();
+  const espMqtt = createDefaultHardwareConfig('esp32-devkit');
+  espMqtt.components.motorDriver = 'driver-l293d';
+  espMqtt.components.distanceSensor = 'distance-ultrasonic-triple';
+  espMqtt.components.communication = 'comm-mqtt-esp32';
+  espMqtt.sensors.encoderMode = 'dual';
+  const gen = generateMultiMcuFirmware({ hwConfig: espMqtt, planResult, params, startHeading: DEFAULT_HEADING });
+  assert.equal(gen.ok, true);
+  assert.ok(gen.code.includes('#define SINGLE_ENCODER_RIGHT 0'));
+  assert.ok(gen.code.includes('bool recalibrateImu('));
+  assert.ok(gen.code.includes('strcmp(cmd, "CALIBRATE_IMU") == 0'));
+  assert.ok(gen.code.includes('const float KP_ENC'));
+  assert.ok(gen.code.includes('float errEnc = (float)(dL - dR);'));
+});
+
 console.log(`ALL ${results.length} MQTT WIRELESS & PROTOCOL TESTS PASSED:`);
 for (const r of results) {
   console.log(`  [PASS] ${r.name}`);

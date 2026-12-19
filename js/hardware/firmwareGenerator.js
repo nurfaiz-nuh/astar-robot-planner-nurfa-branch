@@ -269,6 +269,14 @@ float gPosX = START_X_CM, gPosY = START_Y_CM;
 uint8_t gWpIdx = 0;
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 int32_t gSegStartL = 0, gSegStartR = 0;
+float gYawInt = 0.0f, gYawPrevErr = 0.0f;
+float gEncInt = 0.0f, gEncPrevErr = 0.0f;
+uint32_t gLastPidUs = 0;
+void resetStraightPid() {
+  gYawInt = 0.0f; gYawPrevErr = 0.0f;
+  gEncInt = 0.0f; gEncPrevErr = 0.0f;
+  gLastPidUs = micros();
+}
 uint32_t gLastHostMs = 0, gLastTelMs = 0;
 int16_t gLastLPwm = 0, gLastRPwm = 0;
 char gRxBuf[36]; uint8_t gRxLen = 0;
@@ -533,6 +541,14 @@ const uint32_t BAUD_RATE  = ${safety.baudRate ?? 115200}UL;
 const uint8_t MAX_WAYPOINTS = 48;
 const uint8_t MAX_WAYPOINTS_PER_CHUNK = 6;
 
+// --- STRAIGHT-LINE PID CONSTANTS (Tunable on physical floor) ---
+const float KP_YAW = 3.0f;   // Heading proportional gain (MPU6050 yaw)
+const float KI_YAW = 0.05f;  // Heading integral gain (anti-windup clamped)
+const float KD_YAW = 0.40f;  // Heading derivative damping
+const float KP_ENC = 2.5f;   // Dual-encoder sync gain (equalizes Left vs Right pulses)
+const float KI_ENC = 0.05f;
+const float KD_ENC = 0.30f;
+
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
 enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
 enum SafetyFault : uint8_t { FAULT_NONE=0, FAULT_ESTOP=1, FAULT_COMM_TIMEOUT=2, FAULT_OBSTACLE=3, FAULT_IMU=4, FAULT_MQTT_LOST=5 };
@@ -654,6 +670,20 @@ bool initImu() {
   return true;
 }
 
+bool recalibrateImu(float resetYawDeg) {
+  float sum = 0.0f; uint16_t ok = 0;
+  for (uint16_t i = 0; i < 400; i++) { float d = 0.0f; if (readGyroZ(d)) { sum += d; ok++; } delay(2); }
+  if (ok < 150) { gImuOk = false; return false; }
+  gGyroBias = sum / (float)ok;
+  while (resetYawDeg > 180.0f) resetYawDeg -= 360.0f;
+  while (resetYawDeg <= -180.0f) resetYawDeg += 360.0f;
+  gYawDeg = resetYawDeg;
+  gLastImuUs = micros();
+  gImuFailCount = 0;
+  gImuOk = true;
+  return true;
+}
+
 void updateImu() {
   float dps = 0.0f;
   if (!readGyroZ(dps)) {
@@ -713,6 +743,14 @@ float gPosX = START_X_CM, gPosY = START_Y_CM;
 uint8_t gWpIdx = 0;
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 int32_t gSegStartL = 0, gSegStartR = 0;
+float gYawInt = 0.0f, gYawPrevErr = 0.0f;
+float gEncInt = 0.0f, gEncPrevErr = 0.0f;
+uint32_t gLastPidUs = 0;
+void resetStraightPid() {
+  gYawInt = 0.0f; gYawPrevErr = 0.0f;
+  gEncInt = 0.0f; gEncPrevErr = 0.0f;
+  gLastPidUs = micros();
+}
 uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0, gManualUntilMs = 0;
 int16_t gLastLPwm = 0, gLastRPwm = 0;
 long gLastSeq = 0;
@@ -934,6 +972,23 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } else if (strcmp(cmd, "GO") == 0) {
     if (gArmed && gFault == FAULT_NONE && gImuOk && gNumWaypoints > 0) { gWpIdx = 0; beginWp(0); publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started"); }
     else { publishAck(cmdId, cmd, false, "NOT_ARMED", "Requires ARMED state, healthy IMU, and valid mission"); }
+  } else if (strcmp(cmd, "CALIBRATE_IMU") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before IMU calibration");
+      return;
+    }
+    setMotors(0, 0);
+    gLastLPwm = 0; gLastRPwm = 0;
+    long reqYaw = (long)START_YAW_DEG;
+    float resetYaw = extractJsonLong(msg, "targetYawDeg", reqYaw) ? (float)reqYaw : START_YAW_DEG;
+    if (recalibrateImu(resetYaw)) {
+      char calMsg[64];
+      snprintf(calMsg, sizeof(calMsg), "IMU calibrated, yaw=%.1f deg", gYawDeg);
+      publishAck(cmdId, cmd, true, "IMU_CALIBRATED", calMsg);
+      publishEvent("IMU_CALIBRATED", calMsg);
+    } else {
+      publishAck(cmdId, cmd, false, "IMU_CAL_FAILED", "MPU6050 did not respond during calibration");
+    }
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
       publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
@@ -1227,6 +1282,7 @@ void loop() {
         setMotors(0, 0);
         gSegStartL = hal::readAtomicInt32(&gTicksL);
         gSegStartR = hal::readAtomicInt32(&gTicksR);
+        resetStraightPid();
         gState = NAV_MOVING;
       } else {
         int16_t p = (int16_t)(2.5f * err);
@@ -1251,7 +1307,33 @@ void loop() {
         if (gWpIdx >= gNumWaypoints) { setMotors(0, 0); gLastLPwm = 0; gLastRPwm = 0; gArmed = false; gState = NAV_GOAL_REACHED; publishEvent("GOAL_REACHED", gActiveMissionId); }
         else { beginWp(gWpIdx); }
       } else {
-        int16_t corr = (int16_t)(3.0f * wrapDeg(gTargetYaw - gYawDeg));
+        uint32_t nowUs = micros();
+        float dt = (float)(nowUs - gLastPidUs) * 1e-6f;
+        if (dt < 0.001f) dt = 0.001f;
+        if (dt > 0.1f) dt = 0.1f;
+        gLastPidUs = nowUs;
+
+        // 1. Heading PID (MPU6050 yaw)
+        float errYaw = wrapDeg(gTargetYaw - gYawDeg);
+        gYawInt = constrain(gYawInt + errYaw * dt, -30.0f, 30.0f);
+        float dYaw = (errYaw - gYawPrevErr) / dt;
+        gYawPrevErr = errYaw;
+        float uYaw = KP_YAW * errYaw + KI_YAW * gYawInt + KD_YAW * dYaw;
+
+        // 2. Dual-Encoder Pulse Sync PID (dL > dR -> slow Left, speed Right)
+        float uEnc = 0.0f;
+#if !SINGLE_ENCODER_RIGHT
+        // Safety guard: disable encoder sync if one encoder appears disconnected (0 ticks while other >= 6)
+        bool oneEncoderDead = ((dL + dR) >= 6) && (dL == 0 || dR == 0);
+        if (!oneEncoderDead) {
+          float errEnc = (float)(dL - dR);
+          gEncInt = constrain(gEncInt + errEnc * dt, -20.0f, 20.0f);
+          float dEnc = (errEnc - gEncPrevErr) / dt;
+          gEncPrevErr = errEnc;
+          uEnc = constrain(KP_ENC * errEnc + KI_ENC * gEncInt + KD_ENC * dEnc, -60.0f, 60.0f);
+        }
+#endif
+        int16_t corr = (int16_t)constrain(uYaw + uEnc, -80.0f, 80.0f);
         int16_t base = (MIN_PWM + MAX_PWM) / 2;
         gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
         gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);

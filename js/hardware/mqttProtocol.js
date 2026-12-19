@@ -33,6 +33,7 @@ export const MQTT_COMMANDS = Object.freeze([
   'E-STOP',
   'GO',
   'CLEAR_FAULT',
+  'CALIBRATE_IMU',
   'MANUAL',
   'MISSION_BEGIN',
   'MISSION_CHUNK',
