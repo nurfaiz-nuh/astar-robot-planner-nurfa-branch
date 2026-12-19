@@ -572,15 +572,27 @@ await test('12. CALIBRATE_IMU command lifecycle & Dual-Encoder Sync PID in gener
   assert.equal(calOk.ack.code, 'IMU_CALIBRATED');
   assert.equal(mock.device.yawDeg, 90);
 
+  // RESET_ENC allowed when stationary (DISARMED), blocked while MOVING
+  mock.device.encLeftTicks = 42;
+  mock.device.encRightTicks = 39;
+  const resetOk = await mock.sendCommand('RESET_ENC');
+  assert.equal(resetOk.ok, true);
+  assert.equal(resetOk.ack.code, 'ENC_RESET');
+  assert.equal(mock.device.encLeftTicks, 0);
+  assert.equal(mock.device.encRightTicks, 0);
+
   // Rejected while MOVING
   await mock.sendCommand('ARM');
   await mock.sendCommand('GO');
   const calBlocked = await mock.sendCommand('CALIBRATE_IMU', { targetYawDeg: 180 });
   assert.equal(calBlocked.ok, false);
   assert.equal(calBlocked.ack.code, 'ROBOT_MOVING');
+  const resetBlocked = await mock.sendCommand('RESET_ENC');
+  assert.equal(resetBlocked.ok, false);
+  assert.equal(resetBlocked.ack.code, 'ROBOT_MOVING');
   await mock.disconnect();
 
-  // Verify generated ESP32 Dual-Encoder MQTT firmware contains CALIBRATE_IMU & Dual-Encoder Sync PID
+  // Verify generated ESP32 Dual-Encoder MQTT firmware contains CALIBRATE_IMU, RESET_ENC, Side-US Assist & PID
   const { planResult, params } = getBaselinePlan();
   const espMqtt = createDefaultHardwareConfig('esp32-devkit');
   espMqtt.components.motorDriver = 'driver-l293d';
@@ -592,6 +604,8 @@ await test('12. CALIBRATE_IMU command lifecycle & Dual-Encoder Sync PID in gener
   assert.ok(gen.code.includes('#define SINGLE_ENCODER_RIGHT 0'));
   assert.ok(gen.code.includes('bool recalibrateImu('));
   assert.ok(gen.code.includes('strcmp(cmd, "CALIBRATE_IMU") == 0'));
+  assert.ok(gen.code.includes('strcmp(cmd, "RESET_ENC") == 0'));
+  assert.ok(gen.code.includes('const float OPEN_SIDE_CM'));
   assert.ok(gen.code.includes('const float KP_ENC'));
   assert.ok(gen.code.includes('float errEnc = (float)(dL - dR);'));
 });

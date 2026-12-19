@@ -1048,6 +1048,15 @@ export class MockMqttTransport extends BaseTransportAdapter {
       this.#emitTelemetry();
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'IMU_CALIBRATED', `IMU zeroed to ${targetYaw.toFixed(1)} deg.`) };
     }
+    if (cmd === 'RESET_ENC') {
+      if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'MANUAL') {
+        return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before resetting encoders.') };
+      }
+      d.encLeftTicks = 0;
+      d.encRightTicks = 0;
+      this.#emitTelemetry();
+      return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'ENC_RESET', 'Encoder ticks reset to 0.') };
+    }
     if (cmd === 'ARM') {
       if (d.fault !== 'NONE') {
         return { ok: false, error: 'FAULT_ACTIVE', ack: this.#emitAck(cmdId, cmd, false, 'FAULT_ACTIVE', 'Cannot ARM while fault is active.') };

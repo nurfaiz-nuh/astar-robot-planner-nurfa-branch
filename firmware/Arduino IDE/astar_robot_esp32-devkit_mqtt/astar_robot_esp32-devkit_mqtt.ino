@@ -28,28 +28,39 @@
 #define DRIVER_MODE_PWM_DIR 1
 #define DRIVER_MODE_DUAL_PWM 2
 #define ACTIVE_DRIVER_MODE DRIVER_MODE_PWM_DIR
-
-// Set to 1 if only the Right Encoder (PIN_ENC_R = 35) is installed
-#define SINGLE_ENCODER_RIGHT 1
+#define HAS_MOTOR_STBY 0
+#define HAS_TRIPLE_ULTRASONIC 1
+#define SINGLE_ENCODER_RIGHT 0
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
-const uint8_t PIN_ENC_L   = 13;
+const uint8_t PIN_ENC_L   = 34;
 const uint8_t PIN_ENC_R   = 35;
-const uint8_t PIN_ML_PWM  = 25;
-const uint8_t PIN_ML_IN1  = 26;
-const uint8_t PIN_ML_IN2  = 27;
-const uint8_t PIN_MR_PWM  = 14;
-const uint8_t PIN_MR_IN1  = 32;
-const uint8_t PIN_MR_IN2  = 33;
+const uint8_t PIN_ML_PWM  = 14;
+const uint8_t PIN_ML_IN1  = 33;
+const uint8_t PIN_ML_IN2  = 32;
+const uint8_t PIN_MR_PWM  = 25;
+const uint8_t PIN_MR_IN1  = 26;
+const uint8_t PIN_MR_IN2  = 27;
+const uint8_t PIN_MOTOR_STBY = 255;
 const uint8_t PIN_US_TRIG = 18;
 const uint8_t PIN_US_ECHO = 19;
+#if HAS_TRIPLE_ULTRASONIC
+const uint8_t PIN_US_L_TRIG = 16;
+const uint8_t PIN_US_L_ECHO = 17;
+const uint8_t PIN_US_R_TRIG = 23;
+const uint8_t PIN_US_R_ECHO = 4;
+#endif
 const int8_t  PIN_I2C_SDA = 21;
 const int8_t  PIN_I2C_SCL = 22;
 
 // --- PROVISIONAL ROBOT & SAFETY PARAMETERS ---
+// ENCODER MODE: Single-channel RISING ISR only (NOT quadrature A/B; direction not decoded).
+// PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
 const float WHEEL_R_CM    = 3.25f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / 20.0f;
 const float STOP_OBS_CM   = 10.0f;
+const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
+const float SIDE_ASSIST_MAX_CM = 10.0f; // Max extra distance to wait for side opening (cm)
 const int16_t MIN_PWM     = 90;
 const int16_t MAX_PWM     = 200;
 const uint32_t COMM_TO_MS = 5000UL;
@@ -57,6 +68,14 @@ const uint32_t HOST_CMD_TO_MS = 30000UL;
 const uint32_t BAUD_RATE  = 115200UL;
 const uint8_t MAX_WAYPOINTS = 48;
 const uint8_t MAX_WAYPOINTS_PER_CHUNK = 6;
+
+// --- STRAIGHT-LINE PID CONSTANTS (Tunable on physical floor) ---
+const float KP_YAW = 3.0f;   // Heading proportional gain (MPU6050 yaw)
+const float KI_YAW = 0.05f;  // Heading integral gain (anti-windup clamped)
+const float KD_YAW = 0.40f;  // Heading derivative damping
+const float KP_ENC = 2.5f;   // Dual-encoder sync gain (equalizes Left vs Right pulses)
+const float KI_ENC = 0.05f;
+const float KD_ENC = 0.30f;
 
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
 enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
@@ -94,10 +113,10 @@ namespace hal {
   inline void initPwmPin(uint8_t pin, uint32_t freqHz) { ledcAttach(pin, freqHz, 8); ledcWrite(pin, 0); }
   inline void writePwm(uint8_t pin, uint8_t d) { ledcWrite(pin, d); }
   inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
-  inline void initDigitalIn(uint8_t pin) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); }
+  inline void initDigitalIn(uint8_t pin, uint8_t mode = INPUT) { pinMode(pin, mode); }
   inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
   inline void initI2C(int8_t sda, int8_t scl) { Wire.begin(sda, scl); }
-  inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
+  inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
   inline int32_t readAtomicInt32(volatile int32_t* ptr) { portENTER_CRITICAL(&gEncMux); int32_t v = *ptr; portEXIT_CRITICAL(&gEncMux); return v; }
 }
 
@@ -179,6 +198,20 @@ bool initImu() {
   return true;
 }
 
+bool recalibrateImu(float resetYawDeg) {
+  float sum = 0.0f; uint16_t ok = 0;
+  for (uint16_t i = 0; i < 400; i++) { float d = 0.0f; if (readGyroZ(d)) { sum += d; ok++; } delay(2); }
+  if (ok < 150) { gImuOk = false; return false; }
+  gGyroBias = sum / (float)ok;
+  while (resetYawDeg > 180.0f) resetYawDeg -= 360.0f;
+  while (resetYawDeg <= -180.0f) resetYawDeg += 360.0f;
+  gYawDeg = resetYawDeg;
+  gLastImuUs = micros();
+  gImuFailCount = 0;
+  gImuOk = true;
+  return true;
+}
+
 void updateImu() {
   float dps = 0.0f;
   if (!readGyroZ(dps)) {
@@ -197,26 +230,37 @@ void updateImu() {
   gImuOk = true;
 }
 
-// --- ULTRASONIC DRIVER ---
+// --- ULTRASONIC DRIVER (ROUND-ROBIN ANTI-CROSSTALK) ---
 uint32_t gLastUsMs = 0;
-float gFrontCm = 999.0f;
+float gLeftCm = 999.0f, gFrontCm = 999.0f, gRightCm = 999.0f;
 uint8_t gObsHits = 0;
+uint8_t gUsSlot = 0;
+float readUltrasonicPin(uint8_t trigPin, uint8_t echoPin) {
+  hal::writeDigital(trigPin, false); delayMicroseconds(2);
+  hal::writeDigital(trigPin, true);  delayMicroseconds(10);
+  hal::writeDigital(trigPin, false);
+  unsigned long dur = pulseIn(echoPin, HIGH, 12000UL);
+  return (dur >= 120UL) ? (dur * 0.0343f * 0.5f) : 999.0f;
+}
 void updateUltrasonic(uint32_t nowMs) {
+#if HAS_TRIPLE_ULTRASONIC
+  if (nowMs - gLastUsMs < 50UL) return; // 50ms per sensor prevents acoustic crosstalk
+  gLastUsMs = nowMs;
+  if (gUsSlot == 0) {
+    gLeftCm = readUltrasonicPin(PIN_US_L_TRIG, PIN_US_L_ECHO);
+  } else if (gUsSlot == 1) {
+    gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
+    if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
+  } else {
+    gRightCm = readUltrasonicPin(PIN_US_R_TRIG, PIN_US_R_ECHO);
+  }
+  gUsSlot = (gUsSlot + 1) % 3;
+#else
   if (nowMs - gLastUsMs < 60UL) return;
   gLastUsMs = nowMs;
-  hal::writeDigital(PIN_US_TRIG, false); delayMicroseconds(2);
-  hal::writeDigital(PIN_US_TRIG, true);  delayMicroseconds(10);
-  hal::writeDigital(PIN_US_TRIG, false);
-  unsigned long dur = pulseIn(PIN_US_ECHO, HIGH, 12000UL);
-  // Filter <120us (~2cm) electrical/motor EMI glitches below HC-SR04 minimum range
-  if (dur >= 120UL) {
-    gFrontCm = dur * 0.0343f * 0.5f;
-    if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; }
-    else { gObsHits = 0; }
-  } else {
-    gFrontCm = 999.0f;
-    gObsHits = 0;
-  }
+  gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
+  if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
+#endif
 }
 
 // --- NAVIGATION & SAFETY STATE ---
@@ -227,6 +271,14 @@ float gPosX = START_X_CM, gPosY = START_Y_CM;
 uint8_t gWpIdx = 0;
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 int32_t gSegStartL = 0, gSegStartR = 0;
+float gYawInt = 0.0f, gYawPrevErr = 0.0f;
+float gEncInt = 0.0f, gEncPrevErr = 0.0f;
+uint32_t gLastPidUs = 0;
+void resetStraightPid() {
+  gYawInt = 0.0f; gYawPrevErr = 0.0f;
+  gEncInt = 0.0f; gEncPrevErr = 0.0f;
+  gLastPidUs = micros();
+}
 uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0, gManualUntilMs = 0;
 int16_t gLastLPwm = 0, gLastRPwm = 0;
 long gLastSeq = 0;
@@ -272,15 +324,13 @@ void publishStatus(bool online, const char* reason) {
 
 void safeStop(SafetyFault f) {
   setMotors(0, 0);
+#if HAS_MOTOR_STBY
+  hal::writeDigital(PIN_MOTOR_STBY, false);
+#endif
   gLastLPwm = 0; gLastRPwm = 0;
   gArmed = false;
-  if (f != FAULT_NONE) {
-    gFault = f; gState = NAV_FAULT_STOP;
-    publishEvent("SAFETY_STOP", faultName(f));
-    Serial.print(F("[SAFETY_STOP] ")); Serial.println(faultName(f));
-  } else {
-    gState = NAV_DISARMED;
-  }
+  if (f != FAULT_NONE) { gFault = f; gState = NAV_FAULT_STOP; publishEvent("SAFETY_STOP", faultName(f)); }
+  else { gState = NAV_DISARMED; }
 }
 
 void beginWp(uint8_t idx) {
@@ -353,7 +403,6 @@ bool validateCommandFreshness(int64_t issuedAtMs, long ttlMs) {
     if (ageMs > (int64_t)ttlMs || ageMs < -5000LL) return false;
     return true;
   }
-  // ESP32 clock not NTP-synced yet: anchor relative host clock on first valid command
   int64_t localMs = (int64_t)millis();
   if (!gHostClockAnchored) {
     gHostEpochOffsetMs = issuedAtMs - localMs;
@@ -441,6 +490,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } else if (strcmp(cmd, "ARM") == 0) {
     if (gFault == FAULT_NONE) {
       gArmed = true; gState = NAV_ARMED_IDLE;
+#if HAS_MOTOR_STBY
+      hal::writeDigital(PIN_MOTOR_STBY, true);
+#endif
       publishAck(cmdId, cmd, true, "ARMED", gImuOk ? "Armed idle" : "Armed (IMU offline: manual only)");
     } else {
       publishAck(cmdId, cmd, false, "SAFETY_CHECK_FAILED", "Clear active fault before ARM");
@@ -448,6 +500,35 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } else if (strcmp(cmd, "GO") == 0) {
     if (gArmed && gFault == FAULT_NONE && gImuOk && gNumWaypoints > 0) { gWpIdx = 0; beginWp(0); publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started"); }
     else { publishAck(cmdId, cmd, false, "NOT_ARMED", "Requires ARMED state, healthy IMU, and valid mission"); }
+  } else if (strcmp(cmd, "CALIBRATE_IMU") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before IMU calibration");
+      return;
+    }
+    setMotors(0, 0);
+    gLastLPwm = 0; gLastRPwm = 0;
+    long reqYaw = (long)START_YAW_DEG;
+    float resetYaw = extractJsonLong(msg, "targetYawDeg", reqYaw) ? (float)reqYaw : START_YAW_DEG;
+    if (recalibrateImu(resetYaw)) {
+      char calMsg[64];
+      snprintf(calMsg, sizeof(calMsg), "IMU calibrated, yaw=%.1f deg", gYawDeg);
+      publishAck(cmdId, cmd, true, "IMU_CALIBRATED", calMsg);
+      publishEvent("IMU_CALIBRATED", calMsg);
+    } else {
+      publishAck(cmdId, cmd, false, "IMU_CAL_FAILED", "MPU6050 did not respond during calibration");
+    }
+  } else if (strcmp(cmd, "RESET_ENC") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before resetting encoders");
+      return;
+    }
+    portENTER_CRITICAL(&hal::gEncMux);
+    gTicksL = 0;
+    gTicksR = 0;
+    portEXIT_CRITICAL(&hal::gEncMux);
+    gSegStartL = 0;
+    gSegStartR = 0;
+    publishAck(cmdId, cmd, true, "ENC_RESET", "Encoder ticks reset to 0");
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
       publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
@@ -667,9 +748,17 @@ void setup() {
   hal::initPwmPin(PIN_ML_IN1, 1000); hal::initPwmPin(PIN_ML_IN2, 1000);
   hal::initPwmPin(PIN_MR_IN1, 1000); hal::initPwmPin(PIN_MR_IN2, 1000);
 #endif
+#if HAS_MOTOR_STBY
+  hal::initDigitalOut(PIN_MOTOR_STBY);
+  hal::writeDigital(PIN_MOTOR_STBY, false);
+#endif
   setMotors(0, 0); // Motors strictly disabled on boot
   hal::initDigitalOut(PIN_US_TRIG);
-  hal::initDigitalIn(PIN_US_ECHO);
+  hal::initDigitalIn(PIN_US_ECHO, INPUT);
+#if HAS_TRIPLE_ULTRASONIC
+  hal::initDigitalOut(PIN_US_L_TRIG); hal::initDigitalIn(PIN_US_L_ECHO, INPUT);
+  hal::initDigitalOut(PIN_US_R_TRIG); hal::initDigitalIn(PIN_US_R_ECHO, INPUT);
+#endif
 #if !SINGLE_ENCODER_RIGHT
   hal::attachEncoderIsr(PIN_ENC_L, isrEncLeft);
 #endif
@@ -733,6 +822,7 @@ void loop() {
         setMotors(0, 0);
         gSegStartL = hal::readAtomicInt32(&gTicksL);
         gSegStartR = hal::readAtomicInt32(&gTicksR);
+        resetStraightPid();
         gState = NAV_MOVING;
       } else {
         int16_t p = (int16_t)(2.5f * err);
@@ -750,14 +840,54 @@ void loop() {
       int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
       float tr = 0.5f * (float)(dL + dR) * CM_PER_TICK;
 #endif
-      if (tr >= gSegDist) {
+      bool turnReady = (tr >= gSegDist);
+#if HAS_TRIPLE_ULTRASONIC
+      if (turnReady && (gWpIdx + 1) < gNumWaypoints && tr < (gSegDist + SIDE_ASSIST_MAX_CM)) {
+        Waypoint2D curWp = gWaypoints[gWpIdx];
+        Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
+        float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
+        float dTurn = wrapDeg(nextYaw - gTargetYaw);
+        if (dTurn > 45.0f && gLeftCm < OPEN_SIDE_CM) {
+          turnReady = false; // Next turn is LEFT, wait briefly until left corridor opens
+        } else if (dTurn < -45.0f && gRightCm < OPEN_SIDE_CM) {
+          turnReady = false; // Next turn is RIGHT, wait briefly until right corridor opens
+        }
+      }
+#endif
+      if (turnReady) {
         Waypoint2D wp = gWaypoints[gWpIdx];
         gPosX = wp.xCm; gPosY = wp.yCm;
         gWpIdx++;
         if (gWpIdx >= gNumWaypoints) { setMotors(0, 0); gLastLPwm = 0; gLastRPwm = 0; gArmed = false; gState = NAV_GOAL_REACHED; publishEvent("GOAL_REACHED", gActiveMissionId); }
         else { beginWp(gWpIdx); }
       } else {
-        int16_t corr = (int16_t)(3.0f * wrapDeg(gTargetYaw - gYawDeg));
+        uint32_t nowUs = micros();
+        float dt = (float)(nowUs - gLastPidUs) * 1e-6f;
+        if (dt < 0.001f) dt = 0.001f;
+        if (dt > 0.1f) dt = 0.1f;
+        gLastPidUs = nowUs;
+
+        // 1. Heading PID (MPU6050 yaw)
+        float errYaw = wrapDeg(gTargetYaw - gYawDeg);
+        gYawInt = constrain(gYawInt + errYaw * dt, -30.0f, 30.0f);
+        float dYaw = (errYaw - gYawPrevErr) / dt;
+        gYawPrevErr = errYaw;
+        float uYaw = KP_YAW * errYaw + KI_YAW * gYawInt + KD_YAW * dYaw;
+
+        // 2. Dual-Encoder Pulse Sync PID (dL > dR -> slow Left, speed Right)
+        float uEnc = 0.0f;
+#if !SINGLE_ENCODER_RIGHT
+        // Safety guard: disable encoder sync if one encoder appears disconnected (0 ticks while other >= 6)
+        bool oneEncoderDead = ((dL + dR) >= 6) && (dL == 0 || dR == 0);
+        if (!oneEncoderDead) {
+          float errEnc = (float)(dL - dR);
+          gEncInt = constrain(gEncInt + errEnc * dt, -20.0f, 20.0f);
+          float dEnc = (errEnc - gEncPrevErr) / dt;
+          gEncPrevErr = errEnc;
+          uEnc = constrain(KP_ENC * errEnc + KI_ENC * gEncInt + KD_ENC * dEnc, -60.0f, 60.0f);
+        }
+#endif
+        int16_t corr = (int16_t)constrain(uYaw + uEnc, -80.0f, 80.0f);
         int16_t base = (MIN_PWM + MAX_PWM) / 2;
         gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
         gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
@@ -768,15 +898,24 @@ void loop() {
 
   if (gMqtt.connected() && (nowMs - gLastTelMs >= 250UL)) {
     gLastTelMs = nowMs;
-    char tel[384];
+    char tel[448];
     int32_t encL = hal::readAtomicInt32(&gTicksL);
     int32_t encR = hal::readAtomicInt32(&gTicksR);
+#if HAS_TRIPLE_ULTRASONIC
+    snprintf(tel, sizeof(tel),
+             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"leftCm\":%.1f,\"frontCm\":%.1f,\"rightCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
+             MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
+             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
+             faultName(gFault), gActiveMissionId);
+#else
     snprintf(tel, sizeof(tel),
              "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"frontCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
              gPosX, gPosY, gYawDeg, gFrontCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
+#endif
     gMqtt.publish(gTopicTel, tel, false);
   }
 }

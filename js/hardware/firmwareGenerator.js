@@ -533,6 +533,8 @@ const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 const float WHEEL_R_CM    = ${params.rr}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
 const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
+const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
+const float SIDE_ASSIST_MAX_CM = 10.0f; // Max extra distance to wait for side opening (cm)
 const int16_t MIN_PWM     = ${safety.minPwm ?? 90};
 const int16_t MAX_PWM     = ${safety.maxPwm ?? 200};
 const uint32_t COMM_TO_MS = ${Math.max(5000, Number(safety.commTimeoutMs) || 5000)}UL;
@@ -989,6 +991,18 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     } else {
       publishAck(cmdId, cmd, false, "IMU_CAL_FAILED", "MPU6050 did not respond during calibration");
     }
+  } else if (strcmp(cmd, "RESET_ENC") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before resetting encoders");
+      return;
+    }
+    portENTER_CRITICAL(&hal::gEncMux);
+    gTicksL = 0;
+    gTicksR = 0;
+    portEXIT_CRITICAL(&hal::gEncMux);
+    gSegStartL = 0;
+    gSegStartR = 0;
+    publishAck(cmdId, cmd, true, "ENC_RESET", "Encoder ticks reset to 0");
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
       publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
@@ -1300,7 +1314,21 @@ void loop() {
       int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
       float tr = 0.5f * (float)(dL + dR) * CM_PER_TICK;
 #endif
-      if (tr >= gSegDist) {
+      bool turnReady = (tr >= gSegDist);
+#if HAS_TRIPLE_ULTRASONIC
+      if (turnReady && (gWpIdx + 1) < gNumWaypoints && tr < (gSegDist + SIDE_ASSIST_MAX_CM)) {
+        Waypoint2D curWp = gWaypoints[gWpIdx];
+        Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
+        float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
+        float dTurn = wrapDeg(nextYaw - gTargetYaw);
+        if (dTurn > 45.0f && gLeftCm < OPEN_SIDE_CM) {
+          turnReady = false; // Next turn is LEFT, wait briefly until left corridor opens
+        } else if (dTurn < -45.0f && gRightCm < OPEN_SIDE_CM) {
+          turnReady = false; // Next turn is RIGHT, wait briefly until right corridor opens
+        }
+      }
+#endif
+      if (turnReady) {
         Waypoint2D wp = gWaypoints[gWpIdx];
         gPosX = wp.xCm; gPosY = wp.yCm;
         gWpIdx++;

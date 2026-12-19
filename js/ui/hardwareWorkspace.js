@@ -411,6 +411,17 @@ export class HardwareWorkspaceController {
         showToast(this.toastRegion, { message: `Kalibrasi IMU gagal: ${res.error}`, tone: 'error' });
       }
     });
+    $('btn-hw-reset-enc')?.addEventListener('click', async () => {
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter) return;
+      const res = await adapter.sendCommand('RESET_ENC');
+      if (res && !res.ok) {
+        showToast(this.toastRegion, { message: `Reset Encoder gagal: ${res.error}`, tone: 'error' });
+      } else {
+        this._prevEncSample = null;
+        this._wheelVel = { vL: 0, vR: 0, vAvg: 0 };
+      }
+    });
 
     // Manual WASD drive test controls (MQTT mode only, requires ARMED + Fresh telemetry)
     const driveManual = async (dir) => {
@@ -778,7 +789,26 @@ export class HardwareWorkspaceController {
         this.latestId = evt.parsed;
         this.#appendConsole(`MQTT RX [${evt.topic}] < ${evt.raw}`, 'status');
       } else if (evt.parsed?.type === 'telemetry') {
-        this.latestTelemetry = evt.parsed;
+        const nextTel = evt.parsed;
+        if (Number.isFinite(nextTel.encLeftTicks) && Number.isFinite(nextTel.encRightTicks) && Number.isFinite(nextTel.tMs)) {
+          const ctxParams = typeof this.getPlanContext === 'function' ? this.getPlanContext()?.params : null;
+          const wheelRadiusCm = Number(ctxParams?.rr) || 3.25;
+          const ppr = Math.max(1, Number(ctxParams?.ppr) || 20);
+          const cmPerTick = (2 * Math.PI * wheelRadiusCm) / ppr;
+          const prev = this._prevEncSample;
+          if (prev && nextTel.tMs > prev.tMs) {
+            const dt = (nextTel.tMs - prev.tMs) / 1000;
+            const dL = nextTel.encLeftTicks - prev.encL;
+            const dR = nextTel.encRightTicks - prev.encR;
+            if (dL >= 0 && dR >= 0 && dt <= 5.0) {
+              const vL = (dL / dt) * cmPerTick;
+              const vR = (dR / dt) * cmPerTick;
+              this._wheelVel = { vL, vR, vAvg: 0.5 * (vL + vR) };
+            }
+          }
+          this._prevEncSample = { tMs: nextTel.tMs, encL: nextTel.encLeftTicks, encR: nextTel.encRightTicks };
+        }
+        this.latestTelemetry = nextTel;
         // Log telemetry every 10th frame (~2.5s) so TX/ACK/STATUS/EVENT lines stay visible
         this.mqttTelLogCount = (this.mqttTelLogCount + 1) % 10;
         if (this.mqttTelLogCount === 1) {
@@ -1011,6 +1041,7 @@ export class HardwareWorkspaceController {
     $('btn-hw-go').disabled = !g.canGo;
     $('btn-hw-clear-fault').disabled = !g.canClearFault;
     if ($('btn-hw-cal-imu')) $('btn-hw-cal-imu').disabled = !g.canCalibrateImu;
+    if ($('btn-hw-reset-enc')) $('btn-hw-reset-enc').disabled = !g.canCalibrateImu;
 
     for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
       const el = $(id);
@@ -1140,6 +1171,15 @@ export class HardwareWorkspaceController {
     const encStr = (Number.isFinite(t.encLeftTicks) && Number.isFinite(t.encRightTicks))
       ? `L=${t.encLeftTicks} / R=${t.encRightTicks}`
       : 'Not reported';
+    const ctxParams = typeof this.getPlanContext === 'function' ? this.getPlanContext()?.params : null;
+    const wheelR = Number(ctxParams?.rr) || 3.25;
+    const ppr = Math.max(1, Number(ctxParams?.ppr) || 20);
+    const cmPerTick = (2 * Math.PI * wheelR) / ppr;
+    const distStr = (Number.isFinite(t.encLeftTicks) && Number.isFinite(t.encRightTicks))
+      ? `${(0.5 * (t.encLeftTicks + t.encRightTicks) * cmPerTick).toFixed(1)} cm`
+      : '--';
+    const vel = this._wheelVel || { vL: 0, vR: 0, vAvg: 0 };
+    const velStr = `v=${vel.vAvg.toFixed(1)} cm/s (L=${vel.vL.toFixed(1)}, R=${vel.vR.toFixed(1)})`;
     const imuStr = typeof t.imuOk === 'boolean' ? (t.imuOk ? 'OK' : 'FAULT') : 'Not reported';
     const srcLabel = t.dataSource || (isMock ? 'mock' : 'serial');
 
@@ -1147,6 +1187,7 @@ export class HardwareWorkspaceController {
       <tr><th>Identitas Board</th><td>${idStr} · Source: ${srcLabel}</td></tr>
       <tr><th>Pose &amp; Ultrasonic</th><td>(${t.xCm.toFixed(1)}, ${t.yCm.toFixed(1)}) cm | θ=${t.yawDeg.toFixed(1)}° | ${usStr}</td></tr>
       <tr><th>Motor PWM (L / R)</th><td>${t.lPwm} / ${t.rPwm} | Enc: ${encStr} | IMU: ${imuStr}</td></tr>
+      <tr><th>Jarak &amp; Kecepatan</th><td>${distStr} | ${velStr} (D=${(wheelR * 2).toFixed(2)} cm, PPR=${ppr})</td></tr>
       <tr><th>State / Safety</th><td>${t.navState} | Armed=${t.armed ? 'YES' : 'NO'} | Fault=${t.fault}${t.missionId ? ` | Mission=${t.missionId}` : ''}</td></tr>
     `;
   }
