@@ -1127,7 +1127,8 @@ export class HardwareWorkspaceController {
       if (cmdSt) {
         const label = statusMap[cmdSt.status] || cmdSt.status;
         const lat = cmdSt.latencyMs != null ? ` · ${cmdSt.latencyMs} ms` : '';
-        ackSummary = `${cmdSt.cmd} (${cmdSt.cmdId}) — ${label} [${cmdSt.code}]${lat}`;
+        const codeTag = cmdSt.code ? ` [${cmdSt.code}]` : '';
+        ackSummary = `${cmdSt.cmd} (${cmdSt.cmdId}) — ${label}${codeTag}${lat}`;
       } else if (this.latestAck) {
         ackSummary = `${this.latestAck.cmd} (${this.latestAck.cmdId}) -> ${this.latestAck.code}${st.lastLatencyMs != null ? ` · ${st.lastLatencyMs} ms` : ''}`;
       }
