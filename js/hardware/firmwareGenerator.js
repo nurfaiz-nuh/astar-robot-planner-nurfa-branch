@@ -272,10 +272,32 @@ int32_t gSegStartL = 0, gSegStartR = 0;
 float gYawInt = 0.0f, gYawPrevErr = 0.0f;
 float gEncInt = 0.0f, gEncPrevErr = 0.0f;
 uint32_t gLastPidUs = 0;
+int32_t gOdoPrevL = 0, gOdoPrevR = 0;
+uint32_t gLastOdoMs = 0;
 void resetStraightPid() {
   gYawInt = 0.0f; gYawPrevErr = 0.0f;
   gEncInt = 0.0f; gEncPrevErr = 0.0f;
   gLastPidUs = micros();
+}
+void updateOdometry(uint32_t nowMs) {
+  if (nowMs - gLastOdoMs < 50UL) return;
+  gLastOdoMs = nowMs;
+  int32_t curL = hal::readAtomicInt32(&gTicksL);
+  int32_t curR = hal::readAtomicInt32(&gTicksR);
+  int32_t dR = curR - gOdoPrevR;
+#if SINGLE_ENCODER_RIGHT
+  float ds = (float)dR * CM_PER_TICK;
+#else
+  int32_t dL = curL - gOdoPrevL;
+  float ds = 0.5f * (float)(dL + dR) * CM_PER_TICK;
+#endif
+  gOdoPrevL = curL;
+  gOdoPrevR = curR;
+  if (ds != 0.0f) {
+    float rad = gYawDeg * 0.01745329f;
+    gPosX += ds * cosf(rad);
+    gPosY += ds * sinf(rad);
+  }
 }
 uint32_t gLastHostMs = 0, gLastTelMs = 0;
 int16_t gLastLPwm = 0, gLastRPwm = 0;
@@ -380,6 +402,7 @@ void loop() {
   uint32_t nowMs = millis();
   pollSerial(nowMs);
   updateImu();
+  updateOdometry(nowMs);
   updateUltrasonic(nowMs);
 
   if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
@@ -748,10 +771,32 @@ int32_t gSegStartL = 0, gSegStartR = 0;
 float gYawInt = 0.0f, gYawPrevErr = 0.0f;
 float gEncInt = 0.0f, gEncPrevErr = 0.0f;
 uint32_t gLastPidUs = 0;
+int32_t gOdoPrevL = 0, gOdoPrevR = 0;
+uint32_t gLastOdoMs = 0;
 void resetStraightPid() {
   gYawInt = 0.0f; gYawPrevErr = 0.0f;
   gEncInt = 0.0f; gEncPrevErr = 0.0f;
   gLastPidUs = micros();
+}
+void updateOdometry(uint32_t nowMs) {
+  if (nowMs - gLastOdoMs < 50UL) return;
+  gLastOdoMs = nowMs;
+  int32_t curL = hal::readAtomicInt32(&gTicksL);
+  int32_t curR = hal::readAtomicInt32(&gTicksR);
+  int32_t dR = curR - gOdoPrevR;
+#if SINGLE_ENCODER_RIGHT
+  float ds = (float)dR * CM_PER_TICK;
+#else
+  int32_t dL = curL - gOdoPrevL;
+  float ds = 0.5f * (float)(dL + dR) * CM_PER_TICK;
+#endif
+  gOdoPrevL = curL;
+  gOdoPrevR = curR;
+  if (ds != 0.0f) {
+    float rad = gYawDeg * 0.01745329f;
+    gPosX += ds * cosf(rad);
+    gPosY += ds * sinf(rad);
+  }
 }
 uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0, gManualUntilMs = 0;
 int16_t gLastLPwm = 0, gLastRPwm = 0;
@@ -972,7 +1017,13 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       publishAck(cmdId, cmd, false, "SAFETY_CHECK_FAILED", "Clear active fault before ARM");
     }
   } else if (strcmp(cmd, "GO") == 0) {
-    if (gArmed && gFault == FAULT_NONE && gImuOk && gNumWaypoints > 0) { gWpIdx = 0; beginWp(0); publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started"); }
+    if (gArmed && gFault == FAULT_NONE && gImuOk && gNumWaypoints > 0) {
+      gPosX = START_X_CM; gPosY = START_Y_CM;
+      gOdoPrevL = hal::readAtomicInt32(&gTicksL);
+      gOdoPrevR = hal::readAtomicInt32(&gTicksR);
+      gWpIdx = 0; beginWp(0);
+      publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started");
+    }
     else { publishAck(cmdId, cmd, false, "NOT_ARMED", "Requires ARMED state, healthy IMU, and valid mission"); }
   } else if (strcmp(cmd, "CALIBRATE_IMU") == 0) {
     if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
@@ -1002,6 +1053,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     portEXIT_CRITICAL(&hal::gEncMux);
     gSegStartL = 0;
     gSegStartR = 0;
+    gOdoPrevL = 0;
+    gOdoPrevR = 0;
     publishAck(cmdId, cmd, true, "ENC_RESET", "Encoder ticks reset to 0");
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
@@ -1270,6 +1323,7 @@ void loop() {
   nowMs = millis(); // Refresh after MQTT callback so nowMs >= gLastHostMs (prevents uint32 underflow)
 
   updateImu();
+  updateOdometry(nowMs);
   updateUltrasonic(nowMs);
 
   // Manual WASD pulse drive (auto-stops after durationMs for safety)

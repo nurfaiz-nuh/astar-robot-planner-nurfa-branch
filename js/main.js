@@ -1211,9 +1211,37 @@ function init() {
         };
         syncSimUI();
       }
+      // Sync live GPS-style hardware tracker pose & trail from MQTT/Serial telemetry
+      const tel = hwWorkspace?.latestTelemetry;
+      const isConnected = Boolean(hwWorkspace?.connectionState?.connected);
+      let livePoseChanged = false;
+      if (isConnected && tel && Number.isFinite(tel.xCm) && Number.isFinite(tel.yCm)) {
+        const nextPose = {
+          xCm: tel.xCm,
+          yCm: tel.yCm,
+          yawDeg: Number.isFinite(tel.yawDeg) ? tel.yawDeg : 0,
+          navState: tel.navState || ''
+        };
+        const prev = state.liveHardwarePose;
+        livePoseChanged = !prev ||
+          Math.abs(prev.xCm - nextPose.xCm) >= 0.1 ||
+          Math.abs(prev.yCm - nextPose.yCm) >= 0.1 ||
+          Math.abs(prev.yawDeg - nextPose.yawDeg) >= 0.5;
+        state.liveHardwarePose = nextPose;
+        if (!Array.isArray(state.actualPoints)) state.actualPoints = [];
+        const lastPt = state.actualPoints[state.actualPoints.length - 1];
+        if (!lastPt || Math.hypot(nextPose.xCm - lastPt[0], nextPose.yCm - lastPt[1]) >= 0.4) {
+          state.actualPoints.push([nextPose.xCm, nextPose.yCm]);
+          if (state.actualPoints.length > 400) state.actualPoints.shift();
+          livePoseChanged = true;
+        }
+      } else if (state.liveHardwarePose) {
+        state.liveHardwarePose = null;
+        livePoseChanged = true;
+      }
       renderOverviewWorkspace();
       syncUtilityMirrors();
-      if (playbackMode === 'sim') renderCanvasOnly();
+      if (playbackMode === 'sim' || livePoseChanged) renderCanvasOnly();
     }
   });
   projectWorkspace = new ProjectWorkspaceController({

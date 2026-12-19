@@ -113,6 +113,9 @@ export class ArenaCanvasRenderer {
         this.#drawUltrasonicRays(ctx, state.simUltrasonic, toPxX, toPxY);
       }
     }
+    if (state.liveHardwarePose) {
+      this.#drawLiveHardwareMarker(ctx, state.liveHardwarePose, toPxX, toPxY);
+    }
     this.#drawCursorCell(ctx, state.hoverCell, state.cell, toPxX, s);
 
     ctx.restore();
@@ -339,6 +342,49 @@ export class ArenaCanvasRenderer {
       ctx.arc(toPxX(p[0]), toPxY(p[1]), 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  #drawLiveHardwareMarker(ctx, pose, toPxX, toPxY) {
+    if (!pose || !Number.isFinite(pose.xCm) || !Number.isFinite(pose.yCm)) return;
+    const x = toPxX(pose.xCm);
+    const y = toPxY(pose.yCm);
+    const yawRad = -(Number(pose.yawDeg) || 0) * (Math.PI / 180);
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Outer GPS-style halo ring
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(232, 121, 249, 0.22)';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#e879f9';
+    ctx.stroke();
+
+    // Directional heading arrow
+    ctx.save();
+    ctx.rotate(yawRad);
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-5, -5.5);
+    ctx.lineTo(-2.5, 0);
+    ctx.lineTo(-5, 5.5);
+    ctx.closePath();
+    ctx.fillStyle = '#f5d0fe';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#701a75';
+    ctx.stroke();
+    ctx.restore();
+
+    // Compact LIVE tag
+    ctx.font = '600 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#f5d0fe';
+    ctx.fillText('LIVE', 0, -14);
+    ctx.restore();
   }
 
   #drawRobotStart(ctx, state, toPxX, toPxY, s) {
