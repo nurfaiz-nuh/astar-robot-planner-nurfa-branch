@@ -1265,6 +1265,31 @@
 }
 
 @media (max-width: 767px) {
+  .surface-panel {
+    min-width: 0;
+    max-width: 100%;
+    padding: var(--space-3);
+  }
+
+  .table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .kinematics-table {
+    table-layout: fixed;
+  }
+
+  .kinematics-table th {
+    width: 40%;
+  }
+
+  .kinematics-table td {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
   .param-grid,
   .param-grid-3 {
     grid-template-columns: minmax(0, 1fr);
@@ -1279,12 +1304,45 @@
   .select-control,
   .checkbox-control,
   .input-wrap,
-  .text-input {
+  .text-input,
+  .seg-tab {
     min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .topbar-right .btn,
+  .topbar-right .status-pill {
+    min-height: 36px;
+    padding: 5px 10px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .topbar-right .btn-icon {
+    min-width: 36px;
+    padding: 5px;
+  }
+
+  .btn:active:not(:disabled),
+  .tool-btn:active:not(:disabled),
+  .mobile-nav-btn:active {
+    transform: scale(0.97);
   }
 
   .tool-btn {
-    padding: 6px 8px;
+    padding: 6px 10px;
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .tool-key,
+  .nav-shortcut {
+    display: none;
+  }
+
+  .mobile-nav-btn {
+    min-height: 48px;
+    touch-action: manipulation;
   }
 
   .text-input,
@@ -1292,6 +1350,51 @@
   .select-control {
     font-size: 1rem;
   }
+
+  /* Safety Command Grid — Prominent full-width E-STOP on phone */
+  .safety-cmd-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
+  .safety-cmd-row #btn-hw-estop {
+    grid-column: 1 / -1;
+    min-height: 48px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+
+  /* Touch-First 3x3 Cross D-Pad for Mobile WASD Control */
+  .wasd-dpad {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      ". w ."
+      "a stop d"
+      ". s .";
+    gap: 8px;
+    width: 100%;
+    max-width: 320px;
+    margin-inline: auto;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .wasd-dpad .btn {
+    min-height: 52px;
+    padding: 8px 6px;
+    justify-content: center;
+    font-weight: 600;
+    touch-action: manipulation;
+  }
+
+  .wasd-dpad #btn-wasd-w { grid-area: w; }
+  .wasd-dpad #btn-wasd-a { grid-area: a; }
+  .wasd-dpad #btn-wasd-stop { grid-area: stop; }
+  .wasd-dpad #btn-wasd-d { grid-area: d; }
+  .wasd-dpad #btn-wasd-s { grid-area: s; }
 
   .viz-telemetry {
     white-space: normal;

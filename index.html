@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#141514">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>A* Robot Planner — Robotics Engineering Workstation</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -808,7 +811,7 @@
               </div>
 
               <!-- Shared Explicit Safety & Motion Commands -->
-              <div class="action-row">
+              <div class="action-row safety-cmd-row">
                 <button type="button" class="btn" id="btn-hw-arm" disabled>ARM</button>
                 <button type="button" class="btn" id="btn-hw-disarm" disabled>DISARM</button>
                 <button type="button" class="btn btn-danger" id="btn-hw-estop" disabled>E-STOP</button>
@@ -831,7 +834,7 @@
                     <input type="number" id="wasd-pwm" class="text-input mono" value="180" min="0" max="255" step="5" inputmode="numeric" aria-label="Kecepatan PWM manual (0 hingga 255)" style="width: 84px;">
                   </label>
                 </div>
-                <div class="action-row">
+                <div class="action-row wasd-dpad">
                   <button type="button" class="btn btn-sm" id="btn-wasd-w" disabled>W · Maju</button>
                   <button type="button" class="btn btn-sm" id="btn-wasd-a" disabled>A · Kiri</button>
                   <button type="button" class="btn btn-sm" id="btn-wasd-s" disabled>S · Mundur</button>

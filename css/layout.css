@@ -652,16 +652,60 @@
 /* Mobile Adaptation (< 768px) */
 @media (max-width: 767px) {
   .topbar {
-    padding: var(--space-2) var(--space-3);
+    padding: 8px var(--space-3);
+    gap: 6px;
     flex-wrap: wrap;
     height: auto;
-    min-height: var(--topbar-height);
+    min-height: 0;
+  }
+
+  .topbar-left {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .topbar-breadcrumb {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .topbar-ws-name {
+    font-size: 0.95rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #status-badge {
+    max-width: 46vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 1;
+    padding: 4px 8px;
+    font-size: 0.72rem;
+  }
+
+  #status-badge #status-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .topbar-right {
     width: 100%;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+
+  .topbar-right::-webkit-scrollbar {
+    display: none;
   }
 
   .topbar .topbar-project-chip,
@@ -674,18 +718,37 @@
     padding: var(--space-2) var(--space-3);
   }
 
+  .canvas-frame canvas {
+    touch-action: none;
+  }
+
   .tool-segmented {
     flex-wrap: wrap;
     max-width: 100%;
+    width: 100%;
+    justify-content: space-between;
   }
 
   .page-workspace {
-    padding: var(--space-4);
-    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-3) var(--space-3) calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .page-header {
+    gap: var(--space-3);
+  }
+
+  .page-title {
+    font-size: clamp(1.25rem, 5.4vw, 1.5rem);
   }
 
   .stage-workspace {
-    padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .utility-panel {
+    height: auto;
+    max-height: 45dvh;
+    padding-bottom: calc(62px + env(safe-area-inset-bottom, 0px));
   }
 
   .grid-4,
