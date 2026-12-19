@@ -828,11 +828,7 @@
                   </div>
                   <label class="inline-control" for="wasd-pwm">
                     <span>PWM</span>
-                    <select id="wasd-pwm" class="select-control mono" aria-label="Kecepatan PWM manual">
-                      <option value="140">140</option>
-                      <option value="180" selected>180</option>
-                      <option value="220">220</option>
-                    </select>
+                    <input type="number" id="wasd-pwm" class="text-input mono" value="180" min="0" max="255" step="5" inputmode="numeric" aria-label="Kecepatan PWM manual (0 hingga 255)" style="width: 84px;">
                   </label>
                 </div>
                 <div class="action-row">

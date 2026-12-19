@@ -347,9 +347,13 @@ await test('16. Physical robot profile: ESP32 DevKit + L293D + 3x HC-SR04 round-
   cfg.components.communication = 'comm-mqtt-esp32';
   cfg.sensors = { ultrasonicLeftDeg: 40, ultrasonicCenterDeg: 0, ultrasonicRightDeg: -40, encoderMode: 'single_right' };
 
-  // Default ESP32 DevKit pins match physical robot (zero conflict on GPIO 19)
-  assert.equal(cfg.pins.motorLeftPwm, 'GPIO25');
-  assert.equal(cfg.pins.motorRightPwm, 'GPIO14');
+  // Default ESP32 DevKit pins match physical robot (verified via WASD polarity test, zero conflict on GPIO 19)
+  assert.equal(cfg.pins.motorLeftPwm, 'GPIO14');
+  assert.equal(cfg.pins.motorLeftIn1, 'GPIO33');
+  assert.equal(cfg.pins.motorLeftIn2, 'GPIO32');
+  assert.equal(cfg.pins.motorRightPwm, 'GPIO25');
+  assert.equal(cfg.pins.motorRightIn1, 'GPIO26');
+  assert.equal(cfg.pins.motorRightIn2, 'GPIO27');
   assert.equal(cfg.pins.usTrig, 'GPIO18');
   assert.equal(cfg.pins.usEcho, 'GPIO19');
   assert.equal(cfg.pins.usLeftTrig, 'GPIO16');

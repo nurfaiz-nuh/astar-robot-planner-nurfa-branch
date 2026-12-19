@@ -411,7 +411,10 @@ export class HardwareWorkspaceController {
         });
         return;
       }
-      const pwm = Math.min(255, Math.max(90, Number($('wasd-pwm')?.value) || 180));
+      const pwmEl = $('wasd-pwm');
+      const rawPwm = pwmEl && pwmEl.value !== '' ? Number(pwmEl.value) : NaN;
+      const pwm = Number.isFinite(rawPwm) ? Math.min(255, Math.max(0, Math.round(rawPwm))) : 180;
+      if (pwmEl) pwmEl.value = String(pwm);
       const map = {
         w: { lPwm: pwm, rPwm: pwm, durationMs: 800 },
         s: { lPwm: -pwm, rPwm: -pwm, durationMs: 800 },
@@ -427,6 +430,10 @@ export class HardwareWorkspaceController {
       }
     };
 
+    $('wasd-pwm')?.addEventListener('change', (e) => {
+      const raw = e.target.value !== '' ? Number(e.target.value) : NaN;
+      e.target.value = String(Number.isFinite(raw) ? Math.min(255, Math.max(0, Math.round(raw))) : 180);
+    });
     $('btn-wasd-w')?.addEventListener('click', () => driveManual('w'));
     $('btn-wasd-a')?.addEventListener('click', () => driveManual('a'));
     $('btn-wasd-s')?.addEventListener('click', () => driveManual('s'));
