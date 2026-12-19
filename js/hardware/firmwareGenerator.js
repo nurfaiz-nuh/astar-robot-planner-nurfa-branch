@@ -193,7 +193,7 @@ void setMotors(int16_t lCmd, int16_t rCmd) {
 }
 
 // --- MODULAR MPU6050 IMU DRIVER ---
-float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG;
+float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG, gYawRateDps = 0.0f;
 uint32_t gLastImuUs = 0;
 bool gImuOk = false;
 
@@ -228,6 +228,7 @@ void updateImu() {
   uint32_t now = micros();
   float rate = dps - gGyroBias;
   if (fabsf(rate) < 0.4f) rate = 0.0f;
+  gYawRateDps = rate;
   gYawDeg += rate * ((float)(now - gLastImuUs) * 1e-6f);
   gLastImuUs = now;
   while (gYawDeg > 180.0f) gYawDeg -= 360.0f;
@@ -574,6 +575,13 @@ const float KP_ENC = 2.5f;   // Dual-encoder sync gain (equalizes Left vs Right 
 const float KI_ENC = 0.05f;
 const float KD_ENC = 0.30f;
 
+// --- PIVOT TURN PD CONSTANTS (Lower PWM + gyro damping to prevent overshoot/wobble) ---
+const float KP_TURN = 1.6f;
+const float KD_TURN = 0.25f;
+const float TURN_TOL_DEG = 4.0f;
+const int16_t TURN_MIN_PWM = 75;
+const int16_t TURN_MAX_PWM = 125;
+
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
 enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
 enum SafetyFault : uint8_t { FAULT_NONE=0, FAULT_ESTOP=1, FAULT_COMM_TIMEOUT=2, FAULT_OBSTACLE=3, FAULT_IMU=4, FAULT_MQTT_LOST=5 };
@@ -663,7 +671,7 @@ void setMotors(int16_t lCmd, int16_t rCmd) {
 }
 
 // --- MPU6050 IMU DRIVER ---
-float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG;
+float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG, gYawRateDps = 0.0f;
 uint32_t gLastImuUs = 0;
 bool gImuOk = false;
 uint8_t gImuFailCount = 0;
@@ -720,6 +728,7 @@ void updateImu() {
   uint32_t now = micros();
   float rate = dps - gGyroBias;
   if (fabsf(rate) < 0.4f) rate = 0.0f;
+  gYawRateDps = rate;
   gYawDeg += rate * ((float)(now - gLastImuUs) * 1e-6f);
   gLastImuUs = now;
   while (gYawDeg > 180.0f) gYawDeg -= 360.0f;
@@ -1346,17 +1355,18 @@ void loop() {
     else if (gObsHits >= 2) { safeStop(FAULT_OBSTACLE); }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
-      if (fabsf(err) < 2.0f) {
+      if (fabsf(err) < TURN_TOL_DEG) {
         setMotors(0, 0);
+        gLastLPwm = 0; gLastRPwm = 0;
         gSegStartL = hal::readAtomicInt32(&gTicksL);
         gSegStartR = hal::readAtomicInt32(&gTicksR);
         resetStraightPid();
         gState = NAV_MOVING;
       } else {
-        int16_t p = (int16_t)(2.5f * err);
-        if (p > 160) p = 160; if (p < -160) p = -160;
-        if (p > 0 && p < MIN_PWM) p = MIN_PWM;
-        if (p < 0 && p > -MIN_PWM) p = -MIN_PWM;
+        float raw = KP_TURN * err - KD_TURN * gYawRateDps;
+        int16_t p = (int16_t)constrain(raw, (float)-TURN_MAX_PWM, (float)TURN_MAX_PWM);
+        if (p > 0 && p < TURN_MIN_PWM) p = TURN_MIN_PWM;
+        if (p < 0 && p > -TURN_MIN_PWM) p = -TURN_MIN_PWM;
         gLastLPwm = -p; gLastRPwm = p;
         setMotors(gLastLPwm, gLastRPwm);
       }

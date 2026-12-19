@@ -18,10 +18,11 @@ import { showToast } from './controls.js';
 const $ = (id) => document.getElementById(id);
 
 export class HardwareWorkspaceController {
-  constructor({ getPlanContext, toastRegion, onStateChange = null }) {
+  constructor({ getPlanContext, toastRegion, onStateChange = null, onGoStarted = null }) {
     this.getPlanContext = getPlanContext;
     this.toastRegion = toastRegion;
     this.onStateChange = onStateChange;
+    this.onGoStarted = onGoStarted;
     this.config = createDefaultHardwareConfig('arduino-nano-atmega328p');
     this.lastValidation = null;
     this.lastGenerated = null;
@@ -397,7 +398,12 @@ export class HardwareWorkspaceController {
     $('btn-hw-arm').addEventListener('click', () => this.#sendActiveCommand('ARM'));
     $('btn-hw-disarm').addEventListener('click', () => this.#sendActiveCommand('DISARM'));
     $('btn-hw-estop').addEventListener('click', () => this.#sendActiveCommand(this.#isMqttActive() ? 'E-STOP' : 'STOP'));
-    $('btn-hw-go').addEventListener('click', () => this.#sendActiveCommand('GO'));
+    $('btn-hw-go').addEventListener('click', async () => {
+      const res = await this.#sendActiveCommand('GO');
+      if (res && res.ok !== false && typeof this.onGoStarted === 'function') {
+        this.onGoStarted();
+      }
+    });
     $('btn-hw-clear-fault').addEventListener('click', () => this.#sendActiveCommand('CLEAR_FAULT'));
     $('btn-hw-cal-imu')?.addEventListener('click', async () => {
       const adapter = this.#getActiveMqttAdapter();

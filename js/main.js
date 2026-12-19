@@ -527,7 +527,7 @@ function renderCanvasOnly() {
     blocked: state.blocked,
     showSafety: state.showSafety,
     planResult: state.planResult,
-    actualPoints: state.parsedLog.points,
+    actualPoints: (state.liveTrail && state.liveTrail.length > 0) ? state.liveTrail : state.parsedLog.points,
     start: state.start,
     goal: state.goal,
     startHeading: state.startHeading,
@@ -535,7 +535,8 @@ function renderCanvasOnly() {
     hoverCell: state.hoverCell,
     searchViz: state.searchViz,
     simState: playbackMode === 'sim' ? simulator.state : null,
-    simUltrasonic: playbackMode === 'sim' ? simulator.getUltrasonicSnapshot() : null
+    simUltrasonic: playbackMode === 'sim' ? simulator.getUltrasonicSnapshot() : null,
+    liveHardwarePose: state.liveHardwarePose || null
   });
 }
 
@@ -1228,11 +1229,11 @@ function init() {
           Math.abs(prev.yCm - nextPose.yCm) >= 0.1 ||
           Math.abs(prev.yawDeg - nextPose.yawDeg) >= 0.5;
         state.liveHardwarePose = nextPose;
-        if (!Array.isArray(state.actualPoints)) state.actualPoints = [];
-        const lastPt = state.actualPoints[state.actualPoints.length - 1];
+        if (!Array.isArray(state.liveTrail)) state.liveTrail = [];
+        const lastPt = state.liveTrail[state.liveTrail.length - 1];
         if (!lastPt || Math.hypot(nextPose.xCm - lastPt[0], nextPose.yCm - lastPt[1]) >= 0.4) {
-          state.actualPoints.push([nextPose.xCm, nextPose.yCm]);
-          if (state.actualPoints.length > 400) state.actualPoints.shift();
+          state.liveTrail.push([nextPose.xCm, nextPose.yCm]);
+          if (state.liveTrail.length > 400) state.liveTrail.shift();
           livePoseChanged = true;
         }
       } else if (state.liveHardwarePose) {
@@ -1242,6 +1243,14 @@ function init() {
       renderOverviewWorkspace();
       syncUtilityMirrors();
       if (playbackMode === 'sim' || livePoseChanged) renderCanvasOnly();
+    },
+    onGoStarted: () => {
+      state.liveTrail = [];
+      if (state.liveHardwarePose) {
+        state.liveTrail.push([state.liveHardwarePose.xCm, state.liveHardwarePose.yCm]);
+      }
+      appShell.navigate('studio', 'simulation');
+      renderCanvasOnly();
     }
   });
   projectWorkspace = new ProjectWorkspaceController({
