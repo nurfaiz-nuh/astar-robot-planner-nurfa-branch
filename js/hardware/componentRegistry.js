@@ -79,13 +79,35 @@ const BUILTIN_COMPONENTS = [
 
   // === MOTOR DRIVERS ===
   {
+    id: 'driver-l293d',
+    name: 'L293D Dual H-Bridge (1 kHz PWM + IN1/IN2 per Motor)',
+    category: 'motor_driver',
+    manufacturerModel: 'TI L293D Bipolar Quad Half-H Driver (tanpa pin STBY)',
+    interface: '2× PWM (1 kHz) + 4× Digital Output',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: { minV: 4.5, maxV: 36.0, logicV: 5.0, tolerant3v3: true, note: 'Suplai logika VSS=5V (atau 3.3V sesuai modul), suplai motor VS=7–12V (drop bipolar ~1.4–2.5V). Gunakan PWM ~1 kHz.' },
+    pinRequirements: [
+      { role: 'motorLeftPwm', label: 'Motor Kiri ENA (PWM)', capability: 'pwm' },
+      { role: 'motorLeftIn1', label: 'Motor Kiri IN1', capability: 'digital_out' },
+      { role: 'motorLeftIn2', label: 'Motor Kiri IN2', capability: 'digital_out' },
+      { role: 'motorRightPwm', label: 'Motor Kanan ENB (PWM)', capability: 'pwm' },
+      { role: 'motorRightIn1', label: 'Motor Kanan IN3', capability: 'digital_out' },
+      { role: 'motorRightIn2', label: 'Motor Kanan IN4', capability: 'digital_out' }
+    ],
+    peripheralRequirements: ['pwm:2'],
+    libraries: [],
+    configSchema: { pwmFreqHz: 1000, invertLeft: false, invertRight: false },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_driver'
+  },
+  {
     id: 'driver-generic-pwm-dir',
     name: 'Generic 3-Pin H-Bridge (PWM + IN1 + IN2 per Motor)',
     category: 'motor_driver',
-    manufacturerModel: 'Generic (mis. kelas L298N / TB6612FNG — verifikasi hardware)',
+    manufacturerModel: 'Interface generik 3-pin (mis. L293D / L298N — tidak mengontrol pin STBY)',
     interface: '2× PWM + 4× Digital Output',
     supportedFamilies: ['avr', 'esp32'],
-    voltage: { minV: 3.3, maxV: 5.0, logicV: 5.0, tolerant3v3: true, note: 'Verifikasi level logika input driver dan pin STBY jika ada.' },
+    voltage: { minV: 3.3, maxV: 5.0, logicV: 5.0, tolerant3v3: true, note: 'Interface generik tanpa pin STBY. Untuk TB6612FNG gunakan profil TB6612FNG eksplisit.' },
     pinRequirements: [
       { role: 'motorLeftPwm', label: 'Motor Kiri PWM (ENA)', capability: 'pwm' },
       { role: 'motorLeftIn1', label: 'Motor Kiri IN1', capability: 'digital_out' },
@@ -96,9 +118,32 @@ const BUILTIN_COMPONENTS = [
     ],
     peripheralRequirements: ['pwm:2'],
     libraries: [],
-    configSchema: { pwmFreqHz: 20000, invertLeft: false, invertRight: false },
+    configSchema: { pwmFreqHz: 1000, invertLeft: false, invertRight: false },
     driverStatus: 'implemented',
     compatibilityStatus: 'verified_generic'
+  },
+  {
+    id: 'driver-tb6612fng',
+    name: 'TB6612FNG Dual H-Bridge (PWM + IN1/IN2 + STBY)',
+    category: 'motor_driver',
+    manufacturerModel: 'Toshiba TB6612FNG (wajib pin STBY aktif-HIGH)',
+    interface: '2× PWM + 4× Digital Output + 1× STBY Output',
+    supportedFamilies: ['avr', 'esp32'],
+    voltage: { minV: 2.7, maxV: 5.5, logicV: 3.3, tolerant5v: true, tolerant3v3: true, note: 'Pin STBY wajib dihubungkan ke GPIO output (HIGH saat ARMED, LOW saat DISARMED/safeStop).' },
+    pinRequirements: [
+      { role: 'motorLeftPwm', label: 'Motor Kiri PWMA', capability: 'pwm' },
+      { role: 'motorLeftIn1', label: 'Motor Kiri AIN1', capability: 'digital_out' },
+      { role: 'motorLeftIn2', label: 'Motor Kiri AIN2', capability: 'digital_out' },
+      { role: 'motorRightPwm', label: 'Motor Kanan PWMB', capability: 'pwm' },
+      { role: 'motorRightIn1', label: 'Motor Kanan BIN1', capability: 'digital_out' },
+      { role: 'motorRightIn2', label: 'Motor Kanan BIN2', capability: 'digital_out' },
+      { role: 'motorStby', label: 'TB6612FNG STBY (Enable)', capability: 'digital_out' }
+    ],
+    peripheralRequirements: ['pwm:2'],
+    libraries: [],
+    configSchema: { pwmFreqHz: 20000, requiresStby: true, invertLeft: false, invertRight: false },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_driver'
   },
   {
     id: 'driver-generic-in1-in2',
@@ -124,21 +169,42 @@ const BUILTIN_COMPONENTS = [
   // === ENCODERS ===
   {
     id: 'encoder-photoelectric-single',
-    name: 'Photoelectric / Incremental Encoder (1-Ch per Wheel)',
+    name: 'Photoelectric / Incremental Encoder (1-Ch RISING per Wheel)',
     category: 'encoder',
-    manufacturerModel: 'Generic Photoelectric Slot Disc (PPR perlu verifikasi)',
-    interface: '2× External Interrupt Input',
+    manufacturerModel: 'Generic Photoelectric Slot Disc (Single-Channel, BUKAN Quadrature)',
+    interface: '2× External Interrupt Input (1-Ch RISING, tanpa arah B)',
     supportedFamilies: ['avr', 'esp32'],
-    voltage: { minV: 3.3, maxV: 5.0, logicV: 5.0, tolerant3v3: true, note: 'Pada ESP32 3.3V, pastikan output encoder tidak melebihi 3.3V (gunakan level shifter jika modul 5V).' },
+    voltage: { minV: 3.3, maxV: 5.0, logicV: 5.0, tolerant3v3: true, note: 'Single-channel RISING saja (tidak mendeteksi arah mundur). Pada ESP32 3.3V, gunakan level shifter jika modul 5V; pin GPIO34–39 butuh pull-up/down eksternal.' },
     pinRequirements: [
-      { role: 'encLeft', label: 'Encoder Kiri (INT)', capability: 'interrupt' },
-      { role: 'encRight', label: 'Encoder Kanan (INT)', capability: 'interrupt' }
+      { role: 'encLeft', label: 'Encoder Kiri (INT)', capability: 'interrupt', needsPull: true },
+      { role: 'encRight', label: 'Encoder Kanan (INT)', capability: 'interrupt', needsPull: true }
     ],
     peripheralRequirements: ['interrupt:2'],
     libraries: [],
-    configSchema: { edgeMode: 'RISING' },
+    configSchema: {
+      channelMode: 'single_channel',
+      quadratureSupported: false,
+      edgeMode: 'RISING',
+      mountingLocation: 'wheel_shaft_post_gearbox',
+      defaultPpr: 20
+    },
     driverStatus: 'implemented',
     compatibilityStatus: 'verified_generic'
+  },
+  {
+    id: 'encoder-quadrature-extension',
+    name: 'Quadrature Encoder A/B (Extension — Belum Diimplementasikan)',
+    category: 'encoder',
+    manufacturerModel: 'Generic 2-Channel A/B Quadrature',
+    interface: '4× Interrupt / PCNT Input',
+    supportedFamilies: ['esp32'],
+    voltage: { minV: 3.3, maxV: 5.0, logicV: 3.3, note: 'Membutuhkan dekoder A/B quadrature; belum tersedia pada firmware single-ISR saat ini.' },
+    pinRequirements: [],
+    peripheralRequirements: ['interrupt:4'],
+    libraries: [],
+    configSchema: { channelMode: 'quadrature_ab', quadratureSupported: true },
+    driverStatus: 'extension_interface',
+    compatibilityStatus: 'unsupported_in_phase4'
   },
 
   // === IMUs ===
@@ -206,6 +272,34 @@ const BUILTIN_COMPONENTS = [
     configSchema: { stopDistanceCm: 10, samplePeriodMs: 60, timeoutUs: 12000 },
     driverStatus: 'implemented',
     compatibilityStatus: 'verified_generic'
+  },
+  {
+    id: 'distance-ultrasonic-triple',
+    name: 'Triple Ultrasonic Array — 3× HC-SR04 (Kiri, Tengah, Kanan)',
+    category: 'distance_sensor',
+    manufacturerModel: '3× HC-SR04 (Kiri +40°, Tengah 0°, Kanan -40° — Round-Robin)',
+    interface: '3× TRIG (Digital Output) + 3× ECHO (Digital Input, Pembacaan Bergilir)',
+    supportedFamilies: ['esp32'],
+    voltage: {
+      minV: 5.0,
+      maxV: 5.0,
+      logicV: 5.0,
+      requiresLevelShiftOn3V3: true,
+      note: 'Wajib pembagi tegangan / level shifter 5V→3.3V pada KETIGA pin ECHO (Kiri, Tengah, Kanan) sebelum masuk GPIO ESP32. Pembacaan bergilir 50 ms mencegah acoustic crosstalk.'
+    },
+    pinRequirements: [
+      { role: 'usLeftTrig', label: 'Ultrasonik Kiri TRIG', capability: 'digital_out' },
+      { role: 'usLeftEcho', label: 'Ultrasonik Kiri ECHO', capability: 'digital_in' },
+      { role: 'usTrig', label: 'Ultrasonik Tengah TRIG', capability: 'digital_out' },
+      { role: 'usEcho', label: 'Ultrasonik Tengah ECHO', capability: 'digital_in' },
+      { role: 'usRightTrig', label: 'Ultrasonik Kanan TRIG', capability: 'digital_out' },
+      { role: 'usRightEcho', label: 'Ultrasonik Kanan ECHO', capability: 'digital_in' }
+    ],
+    peripheralRequirements: [],
+    libraries: [],
+    configSchema: { stopDistanceCm: 10, roundRobinIntervalMs: 50, timeoutUs: 12000, leftDeg: 40, centerDeg: 0, rightDeg: -40 },
+    driverStatus: 'implemented',
+    compatibilityStatus: 'verified_driver'
   },
   {
     id: 'distance-vl53l0x-extension',

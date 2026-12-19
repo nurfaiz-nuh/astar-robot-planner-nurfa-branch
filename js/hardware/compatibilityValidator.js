@@ -275,6 +275,61 @@ export function validateHardwareConfiguration(config, runtimeContext = {}) {
           message: `Konflik Timer1 pada ${board.name}: Servo menonaktifkan PWM pada pin ${assigned} (${pinReq.label}).`
         });
       }
+
+      // Strapping / boot-sensitive pin warning (ESP32 family)
+      if ((board.pins.strappingPins || []).includes(assigned)) {
+        warnings.push({
+          code: 'STRAPPING_PIN_BOOT_RISK',
+          role: pinReq.role,
+          pin: assigned,
+          message: `Pin '${assigned}' (${pinReq.label}) adalah strapping/boot-sensitive pin pada ${board.name}. Pastikan rangkaian eksternal tidak menarik level pin saat boot/reset.`
+        });
+      }
+
+      // External pull-up/pull-down requirement (e.g. ESP32 GPIO34-39)
+      if ((board.pins.noInternalPull || []).includes(assigned) && (pinReq.needsPull || pinReq.capability === 'interrupt' || pinReq.capability === 'digital_in')) {
+        warnings.push({
+          code: 'EXTERNAL_PULL_REQUIRED',
+          role: pinReq.role,
+          pin: assigned,
+          message: `Pin '${assigned}' (${pinReq.label}) pada ${board.name} tidak memiliki resistor internal pull-up/pull-down. Wajib gunakan pull-up/pull-down eksternal atau output push-pull yang jelas.`
+        });
+      }
+    }
+  }
+
+  // Encoder PPR & single-channel odometry validation
+  if (config.components?.encoder === 'encoder-photoelectric-single') {
+    const ppr = runtimeContext.params?.ppr;
+    if (ppr !== undefined && (!Number.isFinite(Number(ppr)) || Number(ppr) <= 0 || Number(ppr) > 10000)) {
+      blockers.push({
+        code: 'INVALID_ENCODER_PPR',
+        message: `Nilai encoder PPR (${ppr}) tidak valid. Harus angka positif (1–10000) sesuai piringan/rasio gearbox terukur.`
+      });
+    } else {
+      infos.push({
+        code: 'ENCODER_SINGLE_CHANNEL_NOTE',
+        message: config.sensors?.encoderMode === 'single_right'
+          ? 'Mode encoder: Single-Right Only (encoder kiri belum diaktifkan; odometri hanya memakai encoder kanan, single-channel RISING bukan quadrature).'
+          : 'Encoder memakai mode single-channel RISING (bukan quadrature A/B; tidak mendeteksi arah mundur). Verifikasi PPR terhadap poros roda (pasca-gearbox) sebelum uji lapangan.'
+      });
+    }
+  }
+
+  // Triple ultrasonic round-robin & mounting angle validation
+  if (config.components?.distanceSensor === 'distance-ultrasonic-triple') {
+    const lDeg = Number(config.sensors?.ultrasonicLeftDeg ?? 40);
+    const rDeg = Number(config.sensors?.ultrasonicRightDeg ?? -40);
+    if (!Number.isFinite(lDeg) || !Number.isFinite(rDeg) || Math.abs(lDeg) > 90 || Math.abs(rDeg) > 90) {
+      blockers.push({
+        code: 'INVALID_SENSOR_ANGLE',
+        message: `Sudut ultrasonik kiri (${lDeg}°) / kanan (${rDeg}°) harus berada dalam rentang -90°..+90°.`
+      });
+    } else {
+      infos.push({
+        code: 'TRIPLE_ULTRASONIC_ROUND_ROBIN',
+        message: `Array 3× HC-SR04 aktif (Kiri ${lDeg > 0 ? '+' : ''}${lDeg}°, Tengah 0°, Kanan ${rDeg > 0 ? '+' : ''}${rDeg}° — asumsi awal, ukur fisik dengan busur derajat). Pembacaan round-robin 50 ms mencegah acoustic crosstalk.`
+      });
     }
   }
 
@@ -341,14 +396,19 @@ export function validateHardwareConfiguration(config, runtimeContext = {}) {
     message: `Target build: ${board.framework} | FQBN: ${config.fqbn || board.fqbn} | Core: ${family.corePackage}.`
   });
 
-  const status = blockers.length > 0 ? 'BLOCKED' : (warnings.length > 0 ? 'WARNING' : 'PASS');
+  const normalizedErrors = blockers.map((b) => ({ severity: 'ERROR', ...b }));
+  const normalizedWarnings = warnings.map((w) => ({ severity: 'WARNING', ...w }));
+  const normalizedInfos = infos.map((i) => ({ severity: 'INFO', ...i }));
+
+  const status = normalizedErrors.length > 0 ? 'BLOCKED' : (normalizedWarnings.length > 0 ? 'WARNING' : 'PASS');
 
   return {
     status,
-    canGenerateFirmware: blockers.length === 0,
-    blockers,
-    warnings,
-    infos,
+    canGenerateFirmware: normalizedErrors.length === 0,
+    errors: normalizedErrors,
+    blockers: normalizedErrors,
+    warnings: normalizedWarnings,
+    infos: normalizedInfos,
     libraries: Array.from(libraries.values()),
     resourceEstimate
   };

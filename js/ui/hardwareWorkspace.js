@@ -211,6 +211,19 @@ export class HardwareWorkspaceController {
       this.refresh();
     });
 
+    const syncSensors = () => {
+      if (!this.config.sensors) {
+        this.config.sensors = { ultrasonicLeftDeg: 40, ultrasonicCenterDeg: 0, ultrasonicRightDeg: -40, encoderMode: 'dual' };
+      }
+      if ($('hw-encoder-mode')) this.config.sensors.encoderMode = $('hw-encoder-mode').value || 'dual';
+      if ($('hw-us-left-deg')) this.config.sensors.ultrasonicLeftDeg = Number($('hw-us-left-deg').value);
+      if ($('hw-us-right-deg')) this.config.sensors.ultrasonicRightDeg = Number($('hw-us-right-deg').value);
+      this.refresh();
+    };
+    $('hw-encoder-mode')?.addEventListener('change', syncSensors);
+    $('hw-us-left-deg')?.addEventListener('change', syncSensors);
+    $('hw-us-right-deg')?.addEventListener('change', syncSensors);
+
     const compBindings = [
       ['hw-comp-driver', 'motorDriver'],
       ['hw-comp-encoder', 'encoder'],
@@ -1099,6 +1112,9 @@ export class HardwareWorkspaceController {
 
     const t = this.latestTelemetry;
     const frontStr = Number.isFinite(t.frontCm) ? `${t.frontCm.toFixed(1)} cm` : 'N/A';
+    const usStr = (Number.isFinite(t.leftCm) || Number.isFinite(t.rightCm))
+      ? `L=${Number.isFinite(t.leftCm) ? t.leftCm.toFixed(1) : '--'} / F=${Number.isFinite(t.frontCm) ? t.frontCm.toFixed(1) : '--'} / R=${Number.isFinite(t.rightCm) ? t.rightCm.toFixed(1) : '--'} cm`
+      : `Front=${frontStr}`;
     const encStr = (Number.isFinite(t.encLeftTicks) && Number.isFinite(t.encRightTicks))
       ? `L=${t.encLeftTicks} / R=${t.encRightTicks}`
       : 'Not reported';
@@ -1107,7 +1123,7 @@ export class HardwareWorkspaceController {
 
     body.innerHTML = `
       <tr><th>Identitas Board</th><td>${idStr} · Source: ${srcLabel}</td></tr>
-      <tr><th>Pose &amp; Ultrasonic</th><td>(${t.xCm.toFixed(1)}, ${t.yCm.toFixed(1)}) cm | θ=${t.yawDeg.toFixed(1)}° | Front=${frontStr}</td></tr>
+      <tr><th>Pose &amp; Ultrasonic</th><td>(${t.xCm.toFixed(1)}, ${t.yCm.toFixed(1)}) cm | θ=${t.yawDeg.toFixed(1)}° | ${usStr}</td></tr>
       <tr><th>Motor PWM (L / R)</th><td>${t.lPwm} / ${t.rPwm} | Enc: ${encStr} | IMU: ${imuStr}</td></tr>
       <tr><th>State / Safety</th><td>${t.navState} | Armed=${t.armed ? 'YES' : 'NO'} | Fault=${t.fault}${t.missionId ? ` | Mission=${t.missionId}` : ''}</td></tr>
     `;

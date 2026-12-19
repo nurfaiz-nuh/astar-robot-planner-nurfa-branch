@@ -109,6 +109,9 @@ export class ArenaCanvasRenderer {
         toPxY,
         scale: s
       });
+      if (state.simUltrasonic) {
+        this.#drawUltrasonicRays(ctx, state.simUltrasonic, toPxX, toPxY);
+      }
     }
     this.#drawCursorCell(ctx, state.hoverCell, state.cell, toPxX, s);
 
@@ -411,6 +414,33 @@ export class ArenaCanvasRenderer {
     ctx.beginPath();
     ctx.arc(gx, gy, 3.5, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  #drawUltrasonicRays(ctx, us, toPxX, toPxY) {
+    const ox = toPxX(us.originX);
+    const oy = toPxY(us.originY);
+    const rays = [us.left, us.front, us.right];
+
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.25;
+    for (const r of rays) {
+      if (!r) continue;
+      const hx = toPxX(r.hitX);
+      const hy = toPxY(r.hitY);
+      const close = r.distCm < 15;
+      ctx.strokeStyle = close ? 'rgba(229, 169, 60, 0.8)' : 'rgba(143, 166, 142, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+
+      ctx.fillStyle = close ? '#e5a93c' : '#8fa68e';
+      ctx.beginPath();
+      ctx.arc(hx, hy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   #drawCursorCell(ctx, hoverCell, cell, toPxX, s) {

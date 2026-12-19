@@ -640,6 +640,23 @@
                       <select id="hw-comp-comm" class="select-control" name="hw-comp-comm"></select>
                     </div>
                   </div>
+                  <div class="param-grid-3" style="margin-top: var(--space-3);">
+                    <div class="field-group">
+                      <label class="field-label" for="hw-encoder-mode">Mode Encoder (Odometri)</label>
+                      <select id="hw-encoder-mode" class="select-control" name="hw-encoder-mode">
+                        <option value="dual" selected>Dual (Kiri + Kanan)</option>
+                        <option value="single_right">Single Kanan Saja (Kiri belum dites)</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="hw-us-left-deg">Sudut Ultrasonik Kiri (°)</label>
+                      <input type="number" id="hw-us-left-deg" class="text-input mono" value="40" min="0" max="90" step="1">
+                    </div>
+                    <div class="field-group">
+                      <label class="field-label" for="hw-us-right-deg">Sudut Ultrasonik Kanan (°)</label>
+                      <input type="number" id="hw-us-right-deg" class="text-input mono" value="-40" min="-90" max="0" step="1">
+                    </div>
+                  </div>
                 </div>
 
                 <div class="surface-panel">

@@ -13,7 +13,8 @@
     "test:mqtt": "node tests/hardware/mqtt-transport-and-protocol.test.mjs",
     "test:data": "node tests/data/projects-and-reports.test.mjs",
     "test:firmware": "node tests/firmware/firmware-compile.test.mjs",
-    "test:firmware:mqtt": "node tests/firmware/mqtt-firmware-compile.test.mjs"
+    "test:firmware:mqtt": "node tests/firmware/mqtt-firmware-compile.test.mjs",
+    "test:compile": "node tests/firmware/compile-validation.mjs"
   },
   "devDependencies": {
     "@playwright/cli": "^0.1.26"

@@ -13,7 +13,7 @@ function resolvePinMacro(board, pinName) {
 
 export function generateMultiMcuFirmware({ hwConfig, planResult, params, startHeading }) {
   const waypointCount = planResult ? Math.max(0, planResult.wp.length - 1) : 0;
-  const validation = validateHardwareConfiguration(hwConfig, { waypointCount });
+  const validation = validateHardwareConfiguration(hwConfig, { waypointCount, params });
 
   if (!validation.canGenerateFirmware) {
     return {
@@ -42,9 +42,12 @@ export function generateMultiMcuFirmware({ hwConfig, planResult, params, startHe
   const driverMode = hwConfig.components.motorDriver === 'driver-generic-in1-in2'
     ? 'DRIVER_MODE_DUAL_PWM'
     : 'DRIVER_MODE_PWM_DIR';
+  const hasMotorStby = hwConfig.components.motorDriver === 'driver-tb6612fng';
+  const hasTripleUs = hwConfig.components.distanceSensor === 'distance-ultrasonic-triple';
+  const singleEncoderRight = hwConfig.sensors?.encoderMode === 'single_right';
 
   if (useMqtt) {
-    return generateEsp32MqttFirmware({ board, family, hwConfig, validation, planResult, params, startHeading, driverMode });
+    return generateEsp32MqttFirmware({ board, family, hwConfig, validation, planResult, params, startHeading, driverMode, hasMotorStby, hasTripleUs, singleEncoderRight });
   }
 
   const wpEntries = planResult.wp
@@ -60,6 +63,7 @@ export function generateMultiMcuFirmware({ hwConfig, planResult, params, startHe
 
   const halSection = isAvr
     ? `// --- PLATFORM ADAPTER: ARDUINO AVR (ATmega328P) ---
+// NOTE: ATmega328P supports INPUT and INPUT_PULLUP only (no internal pulldown resistor).
 #include <avr/pgmspace.h>
 #define HAL_ISR_ATTR
 #define HAL_PROGMEM PROGMEM
@@ -67,7 +71,7 @@ namespace hal {
   inline void initPwmPin(uint8_t pin, uint32_t) { pinMode(pin, OUTPUT); analogWrite(pin, 0); }
   inline void writePwm(uint8_t pin, uint8_t d) { analogWrite(pin, d); }
   inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
-  inline void initDigitalIn(uint8_t pin) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); }
+  inline void initDigitalIn(uint8_t pin, uint8_t mode = INPUT) { pinMode(pin, (mode == INPUT_PULLUP) ? INPUT_PULLUP : INPUT); }
   inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
   inline void initI2C(int8_t, int8_t) { Wire.begin(); }
   inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT_PULLUP); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
@@ -82,7 +86,7 @@ namespace hal {
   inline void initPwmPin(uint8_t pin, uint32_t freqHz) { ledcAttach(pin, freqHz, 8); ledcWrite(pin, 0); }
   inline void writePwm(uint8_t pin, uint8_t d) { ledcWrite(pin, d); }
   inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
-  inline void initDigitalIn(uint8_t pin) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); }
+  inline void initDigitalIn(uint8_t pin, uint8_t mode = INPUT) { pinMode(pin, mode); }
   inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
   inline void initI2C(int8_t sda, int8_t scl) { Wire.begin(sda, scl); }
   inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
@@ -110,6 +114,9 @@ namespace hal {
 #define DRIVER_MODE_PWM_DIR 1
 #define DRIVER_MODE_DUAL_PWM 2
 #define ACTIVE_DRIVER_MODE ${driverMode}
+#define HAS_MOTOR_STBY ${hasMotorStby ? 1 : 0}
+#define HAS_TRIPLE_ULTRASONIC ${hasTripleUs ? 1 : 0}
+#define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -120,12 +127,21 @@ const uint8_t PIN_ML_IN2  = ${resolvePinMacro(board, p.motorLeftIn2)};
 const uint8_t PIN_MR_PWM  = ${driverMode === 'DRIVER_MODE_PWM_DIR' ? resolvePinMacro(board, p.motorRightPwm) : '255'};
 const uint8_t PIN_MR_IN1  = ${resolvePinMacro(board, p.motorRightIn1)};
 const uint8_t PIN_MR_IN2  = ${resolvePinMacro(board, p.motorRightIn2)};
+const uint8_t PIN_MOTOR_STBY = ${hasMotorStby ? resolvePinMacro(board, p.motorStby) : '255'};
 const uint8_t PIN_US_TRIG = ${resolvePinMacro(board, p.usTrig)};
 const uint8_t PIN_US_ECHO = ${resolvePinMacro(board, p.usEcho)};
+#if HAS_TRIPLE_ULTRASONIC
+const uint8_t PIN_US_L_TRIG = ${resolvePinMacro(board, p.usLeftTrig)};
+const uint8_t PIN_US_L_ECHO = ${resolvePinMacro(board, p.usLeftEcho)};
+const uint8_t PIN_US_R_TRIG = ${resolvePinMacro(board, p.usRightTrig)};
+const uint8_t PIN_US_R_ECHO = ${resolvePinMacro(board, p.usRightEcho)};
+#endif
 const int8_t  PIN_I2C_SDA = ${resolvePinMacro(board, p.imuSda)};
 const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 
 // --- PROVISIONAL ROBOT & SAFETY PARAMETERS ---
+// ENCODER MODE: Single-channel RISING ISR only (NOT quadrature A/B; direction not decoded).
+// PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
 const float WHEEL_R_CM    = ${params.rr}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
 const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
@@ -219,17 +235,30 @@ void updateImu() {
   gImuOk = true;
 }
 
-// --- MODULAR ULTRASONIC DRIVER (NON-BLOCKING CADENCE) ---
+// --- MODULAR ULTRASONIC DRIVER (NON-BLOCKING ROUND-ROBIN CADENCE) ---
 uint32_t gLastUsMs = 0;
-float gFrontCm = 999.0f;
+float gLeftCm = 999.0f, gFrontCm = 999.0f, gRightCm = 999.0f;
+uint8_t gUsSlot = 0;
+float readUltrasonicPin(uint8_t trigPin, uint8_t echoPin) {
+  hal::writeDigital(trigPin, false); delayMicroseconds(2);
+  hal::writeDigital(trigPin, true);  delayMicroseconds(10);
+  hal::writeDigital(trigPin, false);
+  unsigned long dur = pulseIn(echoPin, HIGH, 12000UL);
+  return (dur >= 120UL) ? (dur * 0.0343f * 0.5f) : 999.0f;
+}
 void updateUltrasonic(uint32_t nowMs) {
+#if HAS_TRIPLE_ULTRASONIC
+  if (nowMs - gLastUsMs < 50UL) return; // Round-robin 50ms spacing prevents acoustic crosstalk
+  gLastUsMs = nowMs;
+  if (gUsSlot == 0) gLeftCm = readUltrasonicPin(PIN_US_L_TRIG, PIN_US_L_ECHO);
+  else if (gUsSlot == 1) gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
+  else gRightCm = readUltrasonicPin(PIN_US_R_TRIG, PIN_US_R_ECHO);
+  gUsSlot = (gUsSlot + 1) % 3;
+#else
   if (nowMs - gLastUsMs < 60UL) return;
   gLastUsMs = nowMs;
-  hal::writeDigital(PIN_US_TRIG, false); delayMicroseconds(2);
-  hal::writeDigital(PIN_US_TRIG, true);  delayMicroseconds(10);
-  hal::writeDigital(PIN_US_TRIG, false);
-  unsigned long dur = pulseIn(PIN_US_ECHO, HIGH, 12000UL);
-  gFrontCm = dur ? (dur * 0.0343f * 0.5f) : 999.0f;
+  gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
+#endif
 }
 
 // --- PLATFORM-INDEPENDENT NAVIGATION STATE & SAFETY ---
@@ -248,6 +277,9 @@ float wrapDeg(float a) { while (a > 180.0f) a -= 360.0f; while (a <= -180.0f) a 
 
 void safeStop(SafetyFault f) {
   setMotors(0, 0);
+#if HAS_MOTOR_STBY
+  hal::writeDigital(PIN_MOTOR_STBY, false);
+#endif
   gLastLPwm = 0; gLastRPwm = 0;
   gArmed = false;
   if (f != FAULT_NONE) { gFault = f; gState = NAV_FAULT_STOP; }
@@ -277,8 +309,13 @@ void handleCommand(const char* cmd, uint32_t nowMs) {
   if (strcmp(cmd, "DISARM") == 0) { safeStop(FAULT_NONE); Serial.println(F("V1,ACK,DISARM")); return; }
   if (strcmp(cmd, "CLEAR_FAULT") == 0) { gFault = FAULT_NONE; safeStop(FAULT_NONE); Serial.println(F("V1,ACK,CLEAR_FAULT")); return; }
   if (strcmp(cmd, "ARM") == 0) {
-    if (gFault == FAULT_NONE) { gArmed = true; gState = NAV_ARMED_IDLE; Serial.println(F("V1,ACK,ARM")); }
-    else { Serial.println(F("V1,ERR,1,FAULT_ACTIVE")); }
+    if (gFault == FAULT_NONE) {
+      gArmed = true; gState = NAV_ARMED_IDLE;
+#if HAS_MOTOR_STBY
+      hal::writeDigital(PIN_MOTOR_STBY, true);
+#endif
+      Serial.println(F("V1,ACK,ARM"));
+    } else { Serial.println(F("V1,ERR,1,FAULT_ACTIVE")); }
     return;
   }
   if (strcmp(cmd, "GO") == 0) {
@@ -312,10 +349,20 @@ void setup() {
   hal::initPwmPin(PIN_ML_IN1, 1000); hal::initPwmPin(PIN_ML_IN2, 1000);
   hal::initPwmPin(PIN_MR_IN1, 1000); hal::initPwmPin(PIN_MR_IN2, 1000);
 #endif
+#if HAS_MOTOR_STBY
+  hal::initDigitalOut(PIN_MOTOR_STBY);
+  hal::writeDigital(PIN_MOTOR_STBY, false);
+#endif
   setMotors(0, 0); // Motors strictly disabled on boot
   hal::initDigitalOut(PIN_US_TRIG);
-  hal::initDigitalIn(PIN_US_ECHO);
+  hal::initDigitalIn(PIN_US_ECHO, INPUT);
+#if HAS_TRIPLE_ULTRASONIC
+  hal::initDigitalOut(PIN_US_L_TRIG); hal::initDigitalIn(PIN_US_L_ECHO, INPUT);
+  hal::initDigitalOut(PIN_US_R_TRIG); hal::initDigitalIn(PIN_US_R_ECHO, INPUT);
+#endif
+#if !SINGLE_ENCODER_RIGHT
   hal::attachEncoderIsr(PIN_ENC_L, isrEncLeft);
+#endif
   hal::attachEncoderIsr(PIN_ENC_R, isrEncRight);
   initImu();
   sendId();
@@ -329,7 +376,7 @@ void loop() {
 
   if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
     if (!gImuOk) { safeStop(FAULT_IMU); }
-    else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
+    else if (COMM_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > COMM_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
     else if (gFrontCm < STOP_OBS_CM) { safeStop(FAULT_OBSTACLE); }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
@@ -347,9 +394,13 @@ void loop() {
         setMotors(gLastLPwm, gLastRPwm);
       }
     } else if (gState == NAV_MOVING) {
-      int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
       int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
+#if SINGLE_ENCODER_RIGHT
+      float tr = (float)dR * CM_PER_TICK;
+#else
+      int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
       float tr = 0.5f * (float)(dL + dR) * CM_PER_TICK;
+#endif
       if (tr >= gSegDist) {
         Waypoint2D wp = hal::readWaypoint(WAYPOINTS, gWpIdx);
         gPosX = wp.xCm; gPosY = wp.yCm;
@@ -400,7 +451,7 @@ void loop() {
   };
 }
 
-function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planResult, params, startHeading, driverMode }) {
+function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planResult, params, startHeading, driverMode, hasMotorStby = false, hasTripleUs = false, singleEncoderRight = false }) {
   const waypointCount = planResult ? Math.max(0, planResult.wp.length - 1) : 0;
   const wpEntries = planResult.wp
     .slice(1)
@@ -443,6 +494,9 @@ function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planRe
 #define DRIVER_MODE_PWM_DIR 1
 #define DRIVER_MODE_DUAL_PWM 2
 #define ACTIVE_DRIVER_MODE ${driverMode}
+#define HAS_MOTOR_STBY ${hasMotorStby ? 1 : 0}
+#define HAS_TRIPLE_ULTRASONIC ${hasTripleUs ? 1 : 0}
+#define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -453,12 +507,21 @@ const uint8_t PIN_ML_IN2  = ${resolvePinMacro(board, p.motorLeftIn2)};
 const uint8_t PIN_MR_PWM  = ${driverMode === 'DRIVER_MODE_PWM_DIR' ? resolvePinMacro(board, p.motorRightPwm) : '255'};
 const uint8_t PIN_MR_IN1  = ${resolvePinMacro(board, p.motorRightIn1)};
 const uint8_t PIN_MR_IN2  = ${resolvePinMacro(board, p.motorRightIn2)};
+const uint8_t PIN_MOTOR_STBY = ${hasMotorStby ? resolvePinMacro(board, p.motorStby) : '255'};
 const uint8_t PIN_US_TRIG = ${resolvePinMacro(board, p.usTrig)};
 const uint8_t PIN_US_ECHO = ${resolvePinMacro(board, p.usEcho)};
+#if HAS_TRIPLE_ULTRASONIC
+const uint8_t PIN_US_L_TRIG = ${resolvePinMacro(board, p.usLeftTrig)};
+const uint8_t PIN_US_L_ECHO = ${resolvePinMacro(board, p.usLeftEcho)};
+const uint8_t PIN_US_R_TRIG = ${resolvePinMacro(board, p.usRightTrig)};
+const uint8_t PIN_US_R_ECHO = ${resolvePinMacro(board, p.usRightEcho)};
+#endif
 const int8_t  PIN_I2C_SDA = ${resolvePinMacro(board, p.imuSda)};
 const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 
 // --- PROVISIONAL ROBOT & SAFETY PARAMETERS ---
+// ENCODER MODE: Single-channel RISING ISR only (NOT quadrature A/B; direction not decoded).
+// PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
 const float WHEEL_R_CM    = ${params.rr}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
 const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
@@ -506,7 +569,7 @@ namespace hal {
   inline void initPwmPin(uint8_t pin, uint32_t freqHz) { ledcAttach(pin, freqHz, 8); ledcWrite(pin, 0); }
   inline void writePwm(uint8_t pin, uint8_t d) { ledcWrite(pin, d); }
   inline void initDigitalOut(uint8_t pin) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
-  inline void initDigitalIn(uint8_t pin) { pinMode(pin, (pin >= 34) ? INPUT : INPUT_PULLDOWN); }
+  inline void initDigitalIn(uint8_t pin, uint8_t mode = INPUT) { pinMode(pin, mode); }
   inline void writeDigital(uint8_t pin, bool h) { digitalWrite(pin, h ? HIGH : LOW); }
   inline void initI2C(int8_t sda, int8_t scl) { Wire.begin(sda, scl); }
   inline void attachEncoderIsr(uint8_t pin, void (*isr)()) { pinMode(pin, INPUT); attachInterrupt(digitalPinToInterrupt(pin), isr, RISING); }
@@ -609,25 +672,37 @@ void updateImu() {
   gImuOk = true;
 }
 
-// --- ULTRASONIC DRIVER ---
+// --- ULTRASONIC DRIVER (ROUND-ROBIN ANTI-CROSSTALK) ---
 uint32_t gLastUsMs = 0;
-float gFrontCm = 999.0f;
+float gLeftCm = 999.0f, gFrontCm = 999.0f, gRightCm = 999.0f;
 uint8_t gObsHits = 0;
+uint8_t gUsSlot = 0;
+float readUltrasonicPin(uint8_t trigPin, uint8_t echoPin) {
+  hal::writeDigital(trigPin, false); delayMicroseconds(2);
+  hal::writeDigital(trigPin, true);  delayMicroseconds(10);
+  hal::writeDigital(trigPin, false);
+  unsigned long dur = pulseIn(echoPin, HIGH, 12000UL);
+  return (dur >= 120UL) ? (dur * 0.0343f * 0.5f) : 999.0f;
+}
 void updateUltrasonic(uint32_t nowMs) {
+#if HAS_TRIPLE_ULTRASONIC
+  if (nowMs - gLastUsMs < 50UL) return; // 50ms per sensor prevents acoustic crosstalk
+  gLastUsMs = nowMs;
+  if (gUsSlot == 0) {
+    gLeftCm = readUltrasonicPin(PIN_US_L_TRIG, PIN_US_L_ECHO);
+  } else if (gUsSlot == 1) {
+    gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
+    if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
+  } else {
+    gRightCm = readUltrasonicPin(PIN_US_R_TRIG, PIN_US_R_ECHO);
+  }
+  gUsSlot = (gUsSlot + 1) % 3;
+#else
   if (nowMs - gLastUsMs < 60UL) return;
   gLastUsMs = nowMs;
-  hal::writeDigital(PIN_US_TRIG, false); delayMicroseconds(2);
-  hal::writeDigital(PIN_US_TRIG, true);  delayMicroseconds(10);
-  hal::writeDigital(PIN_US_TRIG, false);
-  unsigned long dur = pulseIn(PIN_US_ECHO, HIGH, 12000UL);
-  if (dur >= 120UL) {
-    gFrontCm = dur * 0.0343f * 0.5f;
-    if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; }
-    else { gObsHits = 0; }
-  } else {
-    gFrontCm = 999.0f;
-    gObsHits = 0;
-  }
+  gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
+  if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
+#endif
 }
 
 // --- NAVIGATION & SAFETY STATE ---
@@ -683,6 +758,9 @@ void publishStatus(bool online, const char* reason) {
 
 void safeStop(SafetyFault f) {
   setMotors(0, 0);
+#if HAS_MOTOR_STBY
+  hal::writeDigital(PIN_MOTOR_STBY, false);
+#endif
   gLastLPwm = 0; gLastRPwm = 0;
   gArmed = false;
   if (f != FAULT_NONE) { gFault = f; gState = NAV_FAULT_STOP; publishEvent("SAFETY_STOP", faultName(f)); }
@@ -846,6 +924,9 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   } else if (strcmp(cmd, "ARM") == 0) {
     if (gFault == FAULT_NONE) {
       gArmed = true; gState = NAV_ARMED_IDLE;
+#if HAS_MOTOR_STBY
+      hal::writeDigital(PIN_MOTOR_STBY, true);
+#endif
       publishAck(cmdId, cmd, true, "ARMED", gImuOk ? "Armed idle" : "Armed (IMU offline: manual only)");
     } else {
       publishAck(cmdId, cmd, false, "SAFETY_CHECK_FAILED", "Clear active fault before ARM");
@@ -1072,10 +1153,20 @@ void setup() {
   hal::initPwmPin(PIN_ML_IN1, 1000); hal::initPwmPin(PIN_ML_IN2, 1000);
   hal::initPwmPin(PIN_MR_IN1, 1000); hal::initPwmPin(PIN_MR_IN2, 1000);
 #endif
+#if HAS_MOTOR_STBY
+  hal::initDigitalOut(PIN_MOTOR_STBY);
+  hal::writeDigital(PIN_MOTOR_STBY, false);
+#endif
   setMotors(0, 0); // Motors strictly disabled on boot
   hal::initDigitalOut(PIN_US_TRIG);
-  hal::initDigitalIn(PIN_US_ECHO);
+  hal::initDigitalIn(PIN_US_ECHO, INPUT);
+#if HAS_TRIPLE_ULTRASONIC
+  hal::initDigitalOut(PIN_US_L_TRIG); hal::initDigitalIn(PIN_US_L_ECHO, INPUT);
+  hal::initDigitalOut(PIN_US_R_TRIG); hal::initDigitalIn(PIN_US_R_ECHO, INPUT);
+#endif
+#if !SINGLE_ENCODER_RIGHT
   hal::attachEncoderIsr(PIN_ENC_L, isrEncLeft);
+#endif
   hal::attachEncoderIsr(PIN_ENC_R, isrEncRight);
   bool imuInit = initImu();
   Serial.print(F("[BOOT] FW=")); Serial.print(F(FW_VERSION));
@@ -1146,9 +1237,13 @@ void loop() {
         setMotors(gLastLPwm, gLastRPwm);
       }
     } else if (gState == NAV_MOVING) {
-      int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
       int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
+#if SINGLE_ENCODER_RIGHT
+      float tr = (float)dR * CM_PER_TICK;
+#else
+      int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
       float tr = 0.5f * (float)(dL + dR) * CM_PER_TICK;
+#endif
       if (tr >= gSegDist) {
         Waypoint2D wp = gWaypoints[gWpIdx];
         gPosX = wp.xCm; gPosY = wp.yCm;
@@ -1167,15 +1262,24 @@ void loop() {
 
   if (gMqtt.connected() && (nowMs - gLastTelMs >= 250UL)) {
     gLastTelMs = nowMs;
-    char tel[384];
+    char tel[448];
     int32_t encL = hal::readAtomicInt32(&gTicksL);
     int32_t encR = hal::readAtomicInt32(&gTicksR);
+#if HAS_TRIPLE_ULTRASONIC
+    snprintf(tel, sizeof(tel),
+             "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"leftCm\\":%.1f,\\"frontCm\\":%.1f,\\"rightCm\\":%.1f,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
+             MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
+             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
+             faultName(gFault), gActiveMissionId);
+#else
     snprintf(tel, sizeof(tel),
              "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"frontCm\\":%.1f,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
              gPosX, gPosY, gYawDeg, gFrontCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
+#endif
     gMqtt.publish(gTopicTel, tel, false);
   }
 }

@@ -43,6 +43,12 @@ export function createDefaultHardwareConfig(boardId = 'arduino-nano-atmega328p')
       maxPwm: 200,
       minPwm: 90,
       baudRate: 115200
+    },
+    sensors: {
+      ultrasonicLeftDeg: 40,
+      ultrasonicCenterDeg: 0,
+      ultrasonicRightDeg: -40,
+      encoderMode: 'dual' // 'dual' | 'single_right'
     }
   };
 }
@@ -118,6 +124,10 @@ export function parseHardwareConfigJson(rawJson) {
       config: {
         ...createDefaultHardwareConfig(hw.boardId),
         ...hw,
+        sensors: {
+          ...createDefaultHardwareConfig(hw.boardId).sensors,
+          ...(hw.sensors || {})
+        },
         familyId: board.family
       }
     };

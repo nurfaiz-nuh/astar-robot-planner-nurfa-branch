@@ -272,6 +272,106 @@ await test('12. Mock transport: Safe-boot disarmed, ARM/GO, E-STOP, and communic
   assert.equal(client.connected, false);
 });
 
+await test('13. AVR HAL guardrails: NO INPUT_PULLDOWN, NO ESP32 APIs, Uno vs Nano FQBN separation', () => {
+  const unoBoard = getBoardById('arduino-uno-atmega328p');
+  const nanoBoard = getBoardById('arduino-nano-atmega328p');
+  assert.ok(unoBoard, 'Arduino Uno board profile exists');
+  assert.ok(nanoBoard, 'Arduino Nano board profile exists');
+  assert.equal(unoBoard.fqbn, 'arduino:avr:uno');
+  assert.equal(nanoBoard.fqbn, 'arduino:avr:nano:cpu=atmega328');
+  assert.equal(unoBoard.pins.analogOnly.length, 0, 'Uno does not have A6/A7');
+  assert.deepEqual(nanoBoard.pins.analogOnly, ['A6', 'A7']);
+
+  const { planResult, params } = getBaselinePlan();
+  for (const boardId of ['arduino-uno-atmega328p', 'arduino-nano-atmega328p']) {
+    const cfg = createDefaultHardwareConfig(boardId);
+    const gen = generateMultiMcuFirmware({ hwConfig: cfg, planResult, params, startHeading: DEFAULT_HEADING });
+    assert.equal(gen.ok, true);
+    assert.ok(!gen.code.includes('pinMode(pin, (pin >= 34)'), 'AVR HAL must not branch on ESP32 GPIO 34');
+    assert.ok(!gen.code.includes('INPUT_PULLDOWN)') && !gen.code.includes('INPUT_PULLDOWN,'), 'AVR firmware must never call INPUT_PULLDOWN');
+    assert.ok(!gen.code.includes('ledcAttach('), 'AVR firmware must not emit ESP32 ledcAttach');
+    assert.ok(!gen.code.includes('HOST_CMD_TO_MS'), 'Serial firmware must use COMM_TO_MS, not undeclared HOST_CMD_TO_MS');
+    assert.ok(gen.code.includes('hal::initDigitalIn(PIN_US_ECHO, INPUT);'));
+  }
+});
+
+await test('14. Enhanced 3-tier validator: ESP32 GPIO34-39 pull warning, strapping pins, TB6612FNG STBY', () => {
+  // ESP32 classic default uses GPIO34/GPIO35 for encoders -> must warn EXTERNAL_PULL_REQUIRED
+  const espCfg = createDefaultHardwareConfig('esp32-devkit');
+  const espVal = validateHardwareConfiguration(espCfg, { waypointCount: 5 });
+  assert.ok(espVal.warnings.some((w) => w.code === 'EXTERNAL_PULL_REQUIRED' && w.severity === 'WARNING'));
+  assert.ok(espVal.infos.some((i) => i.code === 'ENCODER_SINGLE_CHANNEL_NOTE' && i.severity === 'INFO'));
+
+  // ESP32-C3 strapping pin warning (GPIO2/8/9)
+  const c3Cfg = createDefaultHardwareConfig('esp32-c3-devkit');
+  const c3Val = validateHardwareConfiguration(c3Cfg, { waypointCount: 5 });
+  assert.ok(c3Val.warnings.some((w) => w.code === 'STRAPPING_PIN_BOOT_RISK' && w.severity === 'WARNING'));
+
+  // TB6612FNG requires explicit STBY pin; missing STBY -> ERROR / BLOCKED
+  const tbNoStby = createDefaultHardwareConfig('arduino-uno-atmega328p');
+  tbNoStby.components.motorDriver = 'driver-tb6612fng';
+  tbNoStby.pins.motorStby = '';
+  const tbBlocked = validateHardwareConfiguration(tbNoStby, { waypointCount: 5 });
+  assert.equal(tbBlocked.status, 'BLOCKED');
+  assert.ok(tbBlocked.errors.some((e) => e.code === 'PIN_UNASSIGNED' && e.role === 'motorStby' && e.severity === 'ERROR'));
+
+  // TB6612FNG with valid STBY generates PIN_MOTOR_STBY control
+  const tbValid = createDefaultHardwareConfig('arduino-uno-atmega328p');
+  tbValid.components.motorDriver = 'driver-tb6612fng';
+  const { planResult, params } = getBaselinePlan();
+  const tbGen = generateMultiMcuFirmware({ hwConfig: tbValid, planResult, params, startHeading: DEFAULT_HEADING });
+  assert.equal(tbGen.ok, true);
+  assert.ok(tbGen.code.includes('#define HAS_MOTOR_STBY 1'));
+  assert.ok(tbGen.code.includes('hal::writeDigital(PIN_MOTOR_STBY, false);'));
+  assert.ok(tbGen.code.includes('hal::writeDigital(PIN_MOTOR_STBY, true);'));
+});
+
+await test('15. Encoder PPR validation & quadrature extension honesty', () => {
+  const cfg = createDefaultHardwareConfig('arduino-nano-atmega328p');
+  const badPpr = validateHardwareConfiguration(cfg, { waypointCount: 5, params: { ppr: 0 } });
+  assert.equal(badPpr.status, 'BLOCKED');
+  assert.ok(badPpr.errors.some((e) => e.code === 'INVALID_ENCODER_PPR'));
+
+  // Quadrature extension must be BLOCKED (not falsely claimed implemented)
+  const quadCfg = createDefaultHardwareConfig('esp32-devkit');
+  quadCfg.components.encoder = 'encoder-quadrature-extension';
+  const quadVal = validateHardwareConfiguration(quadCfg, { waypointCount: 5 });
+  assert.equal(quadVal.status, 'BLOCKED');
+  assert.ok(quadVal.errors.some((e) => e.code === 'DRIVER_NOT_IMPLEMENTED'));
+});
+
+await test('16. Physical robot profile: ESP32 DevKit + L293D + 3x HC-SR04 round-robin + single_right encoder', () => {
+  const cfg = createDefaultHardwareConfig('esp32-devkit');
+  cfg.components.motorDriver = 'driver-l293d';
+  cfg.components.distanceSensor = 'distance-ultrasonic-triple';
+  cfg.components.communication = 'comm-mqtt-esp32';
+  cfg.sensors = { ultrasonicLeftDeg: 40, ultrasonicCenterDeg: 0, ultrasonicRightDeg: -40, encoderMode: 'single_right' };
+
+  // Default ESP32 DevKit pins match physical robot (zero conflict on GPIO 19)
+  assert.equal(cfg.pins.motorLeftPwm, 'GPIO25');
+  assert.equal(cfg.pins.motorRightPwm, 'GPIO14');
+  assert.equal(cfg.pins.usTrig, 'GPIO18');
+  assert.equal(cfg.pins.usEcho, 'GPIO19');
+  assert.equal(cfg.pins.usLeftTrig, 'GPIO16');
+  assert.equal(cfg.pins.usLeftEcho, 'GPIO17');
+  assert.equal(cfg.pins.usRightTrig, 'GPIO23');
+  assert.equal(cfg.pins.usRightEcho, 'GPIO4');
+
+  const val = validateHardwareConfiguration(cfg, { waypointCount: 5 });
+  assert.equal(val.canGenerateFirmware, true);
+  assert.ok(val.infos.some((i) => i.code === 'TRIPLE_ULTRASONIC_ROUND_ROBIN'));
+  assert.ok(val.warnings.some((w) => w.code === 'VOLTAGE_LEVEL_SHIFT_3V3'));
+
+  const { planResult, params } = getBaselinePlan();
+  const gen = generateMultiMcuFirmware({ hwConfig: cfg, planResult, params, startHeading: DEFAULT_HEADING });
+  assert.equal(gen.ok, true);
+  assert.ok(gen.code.includes('#define HAS_TRIPLE_ULTRASONIC 1'));
+  assert.ok(gen.code.includes('#define SINGLE_ENCODER_RIGHT 1'));
+  assert.ok(gen.code.includes('PIN_US_L_TRIG = 16'));
+  assert.ok(gen.code.includes('PIN_US_R_ECHO = 4'));
+  assert.ok(gen.code.includes('\\"leftCm\\":%.1f,\\"frontCm\\":%.1f,\\"rightCm\\":%.1f'));
+});
+
 console.log(`ALL ${results.length} HARDWARE & SERIAL PROTOCOL TESTS PASSED:`);
 for (const r of results) {
   console.log(`  [PASS] ${r.name}`);

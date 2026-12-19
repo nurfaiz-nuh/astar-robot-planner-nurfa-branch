@@ -85,6 +85,11 @@ export function renderSimulationUI(elements, snapshot, canRun) {
       <th>Waktu &amp; Timestep</th>
       <td>${sim.t.toFixed(2)} / ${totalT.toFixed(2)} s (dt = ${snapshot.fixedDt} s)</td>
     </tr>
+    ${snapshot.ultrasonic ? `
+    <tr>
+      <th>Ultrasonik Sim (L/F/R)</th>
+      <td>${snapshot.ultrasonic.left.distCm.toFixed(1)} / ${snapshot.ultrasonic.front.distCm.toFixed(1)} / ${snapshot.ultrasonic.right.distCm.toFixed(1)} cm (${snapshot.ultrasonic.anglesDeg.left > 0 ? '+' : ''}${snapshot.ultrasonic.anglesDeg.left}° / 0° / ${snapshot.ultrasonic.anglesDeg.right}°)</td>
+    </tr>` : ''}
   `;
 
   // Planned vs Simulated Trajectory Comparison table

@@ -125,6 +125,7 @@ function syncSimUI() {
 
 function configureSimulator() {
   stopSimLoop();
+  const s = hwWorkspace?.config?.sensors;
   simulator.configure({
     planResult: state.planResult,
     trajectory: state.trajectory,
@@ -133,7 +134,8 @@ function configureSimulator() {
     cell: state.cell,
     start: state.start,
     startHeading: state.startHeading,
-    params: state.params
+    params: state.params,
+    sensorAngles: s ? { leftDeg: s.ultrasonicLeftDeg, rightDeg: s.ultrasonicRightDeg } : null
   });
   syncSimUI();
 }
@@ -532,7 +534,8 @@ function renderCanvasOnly() {
     params: state.params,
     hoverCell: state.hoverCell,
     searchViz: state.searchViz,
-    simState: playbackMode === 'sim' ? simulator.state : null
+    simState: playbackMode === 'sim' ? simulator.state : null,
+    simUltrasonic: playbackMode === 'sim' ? simulator.getUltrasonicSnapshot() : null
   });
 }
 
@@ -1199,8 +1202,18 @@ function init() {
     }),
     toastRegion: $('toast-region'),
     onStateChange: () => {
+      const s = hwWorkspace?.config?.sensors;
+      if (simulator.context && s) {
+        simulator.context.sensorAngles = {
+          leftDeg: Number.isFinite(Number(s.ultrasonicLeftDeg)) ? Number(s.ultrasonicLeftDeg) : 40,
+          centerDeg: 0,
+          rightDeg: Number.isFinite(Number(s.ultrasonicRightDeg)) ? Number(s.ultrasonicRightDeg) : -40
+        };
+        syncSimUI();
+      }
       renderOverviewWorkspace();
       syncUtilityMirrors();
+      if (playbackMode === 'sim') renderCanvasOnly();
     }
   });
   projectWorkspace = new ProjectWorkspaceController({

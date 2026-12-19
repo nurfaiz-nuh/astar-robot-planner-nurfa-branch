@@ -1,9 +1,40 @@
+import { ARENA_CM } from '../core/constants.js';
 import { degToRad, integrateDifferentialDrive, inverseKinematics } from './differentialDrive.js';
 import { createInitialRobotState } from './robotState.js';
 import { checkRobotCollision } from './collisionDetection.js';
 import { comparePlannedAndSimulated } from './trajectoryComparison.js';
 
 export const DEFAULT_FIXED_DT = 0.01; // 100 Hz deterministic fixed timestep
+
+/**
+ * Deterministic 2D grid raycast for a simulated HC-SR04 ultrasonic sensor.
+ * Steps from (originX, originY) along angleRad until hitting a wall cell or arena edge.
+ */
+export function castUltrasonicRay({ originX, originY, angleRad, wall, N, cell, maxRangeCm = 200 }) {
+  const step = 0.5;
+  const dx = Math.cos(angleRad);
+  const dy = Math.sin(angleRad);
+  for (let d = 0; d <= maxRangeCm; d += step) {
+    const px = originX + dx * d;
+    const py = originY + dy * d;
+    if (px < 0 || py < 0 || px > ARENA_CM || py > ARENA_CM) {
+      return { distCm: d, hitX: Math.max(0, Math.min(ARENA_CM, px)), hitY: Math.max(0, Math.min(ARENA_CM, py)), hit: true };
+    }
+    if (wall && N > 0 && cell > 0) {
+      const i = Math.min(N - 1, Math.max(0, Math.floor(px / cell)));
+      const j = Math.min(N - 1, Math.max(0, Math.floor(py / cell)));
+      if (wall[j * N + i]) {
+        return { distCm: d, hitX: px, hitY: py, hit: true };
+      }
+    }
+  }
+  return {
+    distCm: maxRangeCm,
+    hitX: originX + dx * maxRangeCm,
+    hitY: originY + dy * maxRangeCm,
+    hit: false
+  };
+}
 
 /**
  * Evaluate differential-drive wheel velocity commands (wL, wR) at time t
@@ -51,7 +82,7 @@ export class DifferentialDriveSimulator {
     this.state = createInitialRobotState({ start: { x: 0, y: 0 }, startHeading: 0 });
   }
 
-  configure({ planResult, trajectory, wall, N, cell, start, startHeading, params }) {
+  configure({ planResult, trajectory, wall, N, cell, start, startHeading, params, sensorAngles = null }) {
     this.context = {
       planResult,
       trajectory,
@@ -60,9 +91,33 @@ export class DifferentialDriveSimulator {
       cell,
       start: start ? { ...start } : { x: 0, y: 0 },
       startHeading: startHeading ?? 0,
-      params: { ...params }
+      params: { ...params },
+      sensorAngles: {
+        leftDeg: Number.isFinite(Number(sensorAngles?.leftDeg)) ? Number(sensorAngles.leftDeg) : 40,
+        centerDeg: 0,
+        rightDeg: Number.isFinite(Number(sensorAngles?.rightDeg)) ? Number(sensorAngles.rightDeg) : -40
+      }
     };
     this.reset();
+  }
+
+  getUltrasonicSnapshot() {
+    if (!this.context) return null;
+    const { wall, N, cell, params, sensorAngles } = this.context;
+    const halfLen = (params?.rl || 14) * 0.5;
+    const originX = this.state.x + Math.cos(this.state.thetaRad) * halfLen;
+    const originY = this.state.y + Math.sin(this.state.thetaRad) * halfLen;
+    const leftDeg = sensorAngles?.leftDeg ?? 40;
+    const rightDeg = sensorAngles?.rightDeg ?? -40;
+
+    return {
+      originX,
+      originY,
+      anglesDeg: { left: leftDeg, front: 0, right: rightDeg },
+      left: castUltrasonicRay({ originX, originY, angleRad: this.state.thetaRad + degToRad(leftDeg), wall, N, cell }),
+      front: castUltrasonicRay({ originX, originY, angleRad: this.state.thetaRad, wall, N, cell }),
+      right: castUltrasonicRay({ originX, originY, angleRad: this.state.thetaRad + degToRad(rightDeg), wall, N, cell })
+    };
   }
 
   setSpeed(multiplier) {
@@ -279,6 +334,7 @@ export class DifferentialDriveSimulator {
     return {
       state: this.state,
       comparison: this.getComparison(),
+      ultrasonic: this.getUltrasonicSnapshot(),
       speedMultiplier: this.speedMultiplier,
       fixedDt: this.fixedDt,
       totalTimeSec: this.context?.trajectory?.summary?.totalTimeSec || 0
