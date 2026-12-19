@@ -723,14 +723,24 @@ function syncUtilityMirrors() {
 
   const serialText = hwWorkspace.consoleLines.length > 0
     ? hwWorkspace.consoleLines.join('\n')
-    : 'Serial console siap (Offline). Hubungkan melalui tab Monitor.';
+    : 'Console siap (Offline). Hubungkan melalui Live Control.';
 
   appShell.updateUtilityMirrors({ validationText: valLines, serialText });
+}
+
+function updateStudioStaleIndicator() {
+  if (!appShell) return;
+  if (!state.statusOk) {
+    appShell.setStudioStale(true, state.statusMsg || 'Jalur tidak valid — periksa arena/parameter');
+    return;
+  }
+  appShell.setStudioStale(false);
 }
 
 function recomputeAndRender() {
   runPlanning();
   renderUI();
+  updateStudioStaleIndicator();
 }
 
 function schedulePlanAndRender() {
@@ -1263,6 +1273,14 @@ function init() {
   if (stBackendEl) {
     stBackendEl.textContent = `${projectWorkspace.storage.getBackendName()} (lokal browser)`;
   }
+
+  $('btn-studio-recompute')?.addEventListener('click', () => {
+    recomputeAndRender();
+    showToast($('toast-region'), {
+      message: state.statusOk ? 'Jalur A*, trajectory, dan simulasi berhasil dihitung ulang.' : state.statusMsg,
+      tone: state.statusOk ? 'info' : 'warning'
+    });
+  });
 
   initPointerControls(canvas);
   bindEvents();

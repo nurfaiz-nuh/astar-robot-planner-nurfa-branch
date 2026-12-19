@@ -706,3 +706,170 @@
     padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* ============================================================================
+   WORKFLOW-CENTRIC IA: SUBBAR, SEGMENTED TABS, STALE INDICATOR & SETTINGS DRAWER
+   ============================================================================ */
+.workspace-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 6px var(--space-4);
+  min-height: 44px;
+  background-color: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.workspace-subbar[hidden] {
+  display: none;
+}
+
+.subbar-left,
+.subbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.segmented-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.seg-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: calc(var(--radius-sm) - 1px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--m-in) var(--ease-ui), color var(--m-in) var(--ease-ui);
+}
+
+.seg-tab:hover {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.seg-tab[aria-selected="true"] {
+  background-color: var(--accent-soft, rgba(143, 166, 142, 0.16));
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px rgba(143, 166, 142, 0.35);
+}
+
+.seg-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.stale-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  background-color: rgba(229, 169, 60, 0.12);
+  border: 1px solid rgba(229, 169, 60, 0.32);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.stale-indicator[hidden] {
+  display: none;
+}
+
+.stale-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #e5a93c;
+  flex-shrink: 0;
+}
+
+.hw-tab-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 1080px;
+}
+
+/* Global Settings Slide-Over Drawer */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(10, 11, 10, 0.62);
+  z-index: 60;
+}
+
+.drawer-backdrop[hidden] {
+  display: none;
+}
+
+.settings-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 100vw);
+  background-color: var(--bg-sidebar);
+  border-left: 1px solid var(--border-default);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.42);
+}
+
+.settings-drawer[hidden] {
+  display: none;
+}
+
+.settings-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.settings-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+@media (max-width: 767px) {
+  .workspace-subbar {
+    padding: 6px var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .seg-tab {
+    padding: 8px 10px;
+    min-height: 36px;
+    font-size: var(--text-xs);
+  }
+
+  .settings-drawer {
+    width: 100vw;
+    border-left: 0;
+  }
+}

@@ -24,7 +24,7 @@
     <!-- Global Left Navigation Sidebar -->
     <aside id="nav-sidebar" class="nav-sidebar" aria-label="Navigasi utama aplikasi">
       <div class="sidebar-header">
-        <a href="#planner" class="brand-mark" data-workspace-link="planner">
+        <a href="#studio/planner" class="brand-mark" data-workspace-link="studio:planner">
           <svg class="brand-logo" viewBox="0 0 32 32" fill="none" aria-hidden="true">
             <rect x="1" y="1" width="30" height="30" rx="6" fill="#141514" stroke="rgba(241,241,239,0.16)" stroke-width="1.25"/>
             <path d="M8 23V10h7v6h9v7" stroke="#8fa68e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -42,7 +42,7 @@
           class="btn btn-ghost btn-icon"
           aria-label="Perkecil atau perluas sidebar navigasi"
           aria-expanded="true"
-          title="Collapse / Expand Sidebar"
+          title="Ciutkan / Perluas Sidebar"
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <rect x="2" y="2.5" width="12" height="11" rx="1.5"/>
@@ -51,61 +51,33 @@
         </button>
       </div>
 
-      <nav class="sidebar-nav" aria-label="Ruang kerja teknik">
+      <nav class="sidebar-nav" aria-label="Area kerja utama">
         <div class="nav-group">
-          <span class="nav-group-label">Workspace</span>
+          <span class="nav-group-label">Alur Kerja</span>
           <button type="button" class="nav-item" id="nav-overview" data-workspace="overview" aria-current="false" aria-label="Overview (Alt+1)" title="Overview (Alt+1)">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
             <span class="nav-label">Overview</span>
             <span class="nav-shortcut">1</span>
           </button>
-          <button type="button" class="nav-item" id="nav-planner" data-workspace="planner" aria-current="page" aria-label="Planner (Alt+2)" title="Planner (Alt+2)">
+          <button type="button" class="nav-item" id="nav-studio" data-workspace="studio" aria-current="page" aria-label="Design Studio — Planner, Trajectory, Simulation (Alt+2)" title="Design Studio (Alt+2)">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5 11V6h3.5v3H11V5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="nav-label">Planner</span>
+            <span class="nav-label">Design Studio</span>
             <span class="nav-shortcut">2</span>
           </button>
-          <button type="button" class="nav-item" id="nav-trajectory" data-workspace="trajectory" aria-current="false" aria-label="Trajectory (Alt+3)" title="Trajectory (Alt+3)">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 13.5V2.5M2.5 13.5h11M4.5 10.5l2.5-4 2.5 2 3-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="nav-label">Trajectory</span>
-            <span class="nav-shortcut">3</span>
-          </button>
-          <button type="button" class="nav-item" id="nav-simulation" data-workspace="simulation" aria-current="false" aria-label="Simulation (Alt+4)" title="Simulation (Alt+4)">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M6.5 5.5l4 2.5-4 2.5v-5z" fill="currentColor" stroke="none"/></svg>
-            <span class="nav-label">Simulation</span>
-            <span class="nav-shortcut">4</span>
-          </button>
-        </div>
-
-        <div class="nav-group">
-          <span class="nav-group-label">Hardware &amp; Live</span>
-          <button type="button" class="nav-item" id="nav-hardware" data-workspace="hardware" aria-current="false" aria-label="Hardware (Alt+5)" title="Hardware (Alt+5)">
+          <button type="button" class="nav-item" id="nav-hardware" data-workspace="hardware" aria-current="false" aria-label="Hardware — MCU, Pin & Firmware (Alt+3)" title="Hardware (Alt+3)">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/><path d="M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14" stroke-linecap="round"/></svg>
             <span class="nav-label">Hardware</span>
-            <span class="nav-shortcut">5</span>
+            <span class="nav-shortcut">3</span>
           </button>
-          <button type="button" class="nav-item" id="nav-monitor" data-workspace="monitor" aria-current="false" aria-label="Monitor (Alt+6)" title="Monitor (Alt+6)">
+          <button type="button" class="nav-item" id="nav-live" data-workspace="live" aria-current="false" aria-label="Live Control — Serial, MQTT & Telemetry (Alt+4)" title="Live Control (Alt+4)">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M4.5 8h2l1.2-2.5 1.6 5 1.2-2.5h1" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="nav-label">Monitor</span>
-            <span class="nav-shortcut">6</span>
+            <span class="nav-label">Live Control</span>
+            <span class="nav-shortcut">4</span>
           </button>
-        </div>
-
-        <div class="nav-group">
-          <span class="nav-group-label">Data &amp; System</span>
-          <button type="button" class="nav-item" id="nav-projects" data-workspace="projects" aria-current="false" aria-label="Projects (Alt+7)" title="Projects (Alt+7)">
+          <button type="button" class="nav-item" id="nav-data" data-workspace="data" aria-current="false" aria-label="Project & Data — Skenario & Laporan (Alt+5)" title="Project & Data (Alt+5)">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5z"/></svg>
-            <span class="nav-label">Projects</span>
-            <span class="nav-shortcut">7</span>
-          </button>
-          <button type="button" class="nav-item" id="nav-reports" data-workspace="reports" aria-current="false" aria-label="Reports (Alt+8)" title="Reports (Alt+8)">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5v8H4v-11z" stroke-linejoin="round"/><path d="M6 8h4M6 10.5h3" stroke-linecap="round"/></svg>
-            <span class="nav-label">Reports</span>
-            <span class="nav-shortcut">8</span>
-          </button>
-          <button type="button" class="nav-item" id="nav-settings" data-workspace="settings" aria-current="false" aria-label="Settings (Alt+9)" title="Settings (Alt+9)">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9L11 5M5 11l-1.1 1.1" stroke-linecap="round"/></svg>
-            <span class="nav-label">Settings</span>
-            <span class="nav-shortcut">9</span>
+            <span class="nav-label">Project &amp; Data</span>
+            <span class="nav-shortcut">5</span>
           </button>
         </div>
       </nav>
@@ -132,9 +104,9 @@
           </button>
 
           <div class="topbar-breadcrumb">
-            <h1 id="topbar-workspace-title" class="topbar-ws-name">Planner</h1>
+            <h1 id="topbar-workspace-title" class="topbar-ws-name">Design Studio</h1>
             <span class="topbar-sep" aria-hidden="true">/</span>
-            <button type="button" id="topbar-project-btn" class="topbar-project-chip" title="Buka manajemen proyek">
+            <button type="button" id="topbar-project-btn" class="topbar-project-chip" title="Buka Project &amp; Data">
               <span id="topbar-save-dot" class="save-dot" data-dirty="false" aria-hidden="true"></span>
               <span id="topbar-project-name" class="truncate">Maze Panduan Default</span>
             </button>
@@ -147,16 +119,26 @@
         </div>
 
         <div class="topbar-right">
-          <button type="button" id="topbar-mcu-chip" class="badge badge-clickable topbar-mcu-chip mono" title="Konfigurasi target MCU & Board">
+          <button type="button" id="topbar-mcu-chip" class="badge badge-clickable topbar-mcu-chip mono" title="Konfigurasi target MCU &amp; Board">
             ATmega328P · Nano
           </button>
-          <button type="button" id="topbar-conn-chip" class="status-pill badge-clickable" data-state="idle" title="Buka Serial Monitor & Telemetry">
+          <button type="button" id="topbar-conn-chip" class="status-pill badge-clickable" data-state="idle" title="Buka Live Control &amp; Telemetry">
             <span class="status-dot" aria-hidden="true"></span>
             <span id="topbar-conn-text">Offline</span>
           </button>
           <button type="button" id="btn-topbar-save" class="btn btn-sm" title="Simpan proyek ke IndexedDB (Ctrl+S)">Simpan</button>
-          <button type="button" id="btn-toggle-inspector" class="btn btn-ghost btn-sm" aria-pressed="true" title="Tampilkan / sembunyikan inspector kanan">Inspector</button>
+          <button type="button" id="btn-toggle-inspector" class="btn btn-ghost btn-sm" aria-pressed="false" title="Tampilkan / sembunyikan inspector kontekstual">Inspector</button>
           <button type="button" id="btn-toggle-utility" class="btn btn-ghost btn-sm" aria-pressed="false" title="Buka panel diagnostik bawah (Ctrl+J)">Console</button>
+          <button
+            type="button"
+            id="btn-topbar-settings"
+            class="btn btn-ghost btn-icon"
+            aria-label="Buka Pengaturan Global (Ctrl+,)"
+            aria-expanded="false"
+            title="Pengaturan Global (Ctrl+,)"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.6M8 12.2v1.6M2.2 8h1.6M12.2 8h1.6M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9L11 5M5 11l-1.1 1.1" stroke-linecap="round"/></svg>
+          </button>
         </div>
       </header>
 
@@ -172,9 +154,9 @@
                 <p class="page-desc">Ringkasan proyek aktif, hasil A* path planning, simulasi kinematika differential drive, kompatibilitas multi-MCU, dan laporan teknik.</p>
               </div>
               <div class="action-row">
-                <button type="button" class="btn btn-primary" data-jump-workspace="planner">Buka Maze Planner</button>
-                <button type="button" class="btn" data-jump-workspace="simulation">Simulasi Robot</button>
-                <button type="button" class="btn btn-ghost" data-jump-workspace="reports">Laporan</button>
+                <button type="button" class="btn btn-primary" data-jump-workspace="studio:planner">Buka Design Studio</button>
+                <button type="button" class="btn" data-jump-workspace="live">Live Control</button>
+                <button type="button" class="btn btn-ghost" data-jump-workspace="data:reports">Laporan</button>
               </div>
             </div>
 
@@ -251,20 +233,20 @@
                   <h3 class="panel-title">Aksi cepat</h3>
                 </div>
                 <div class="grid-2">
-                  <button type="button" class="quick-action-btn" data-jump-workspace="planner">
-                    <span class="quick-action-title">Edit maze &amp; A* viz</span>
-                    <span class="quick-action-desc">Gambar dinding, ubah resolusi grid, amati Open/Closed set.</span>
+                  <button type="button" class="quick-action-btn" data-jump-workspace="studio:planner">
+                    <span class="quick-action-title">Design Studio · Planner</span>
+                    <span class="quick-action-desc">Gambar dinding, ubah resolusi grid, amati eksplorasi Open/Closed set A*.</span>
                   </button>
-                  <button type="button" class="quick-action-btn" data-jump-workspace="trajectory">
-                    <span class="quick-action-title">Analisis trajectory</span>
+                  <button type="button" class="quick-action-btn" data-jump-workspace="studio:trajectory">
+                    <span class="quick-action-title">Design Studio · Trajectory</span>
                     <span class="quick-action-desc">Periksa 6 grafik kinematika, segmen, dan kecepatan roda.</span>
                   </button>
-                  <button type="button" class="quick-action-btn" data-jump-workspace="hardware">
-                    <span class="quick-action-title">Generate firmware (.ino)</span>
+                  <button type="button" class="quick-action-btn" data-jump-workspace="hardware:firmware">
+                    <span class="quick-action-title">Hardware · Firmware (.ino)</span>
                     <span class="quick-action-desc">Validasi pin Arduino Nano / ESP32 dan ekspor kode modular.</span>
                   </button>
-                  <button type="button" class="quick-action-btn" data-jump-workspace="reports">
-                    <span class="quick-action-title">Ekspor laporan &amp; CSV</span>
+                  <button type="button" class="quick-action-btn" data-jump-workspace="data:reports">
+                    <span class="quick-action-title">Project &amp; Data · Laporan</span>
                     <span class="quick-action-desc">Susun laporan HTML/PDF 15 bagian beserta dataset CSV.</span>
                   </button>
                 </div>
@@ -274,9 +256,27 @@
         </section>
 
         <!-- ===============================================================
-             WORKSPACE 2 (PLANNER) & WORKSPACE 4 (SIMULATION) — CANVAS-FIRST STAGE
+             WORKSPACE A: DESIGN STUDIO (PLANNER | TRAJECTORY | SIMULATION)
              =============================================================== -->
-        <section id="workspace-stage-shell" class="stage-workspace" aria-label="Workspace Kanvas Arena">
+        <div id="studio-subbar" class="workspace-subbar" role="region" aria-label="Mode Design Studio">
+          <div class="subbar-left">
+            <div class="segmented-tabs" role="tablist" aria-label="Aktivitas Design Studio">
+              <button type="button" class="seg-tab" id="tab-studio-planner" data-studio-tab="planner" role="tab" aria-selected="true">Planner</button>
+              <button type="button" class="seg-tab" id="tab-studio-trajectory" data-studio-tab="trajectory" role="tab" aria-selected="false">Trajectory</button>
+              <button type="button" class="seg-tab" id="tab-studio-simulation" data-studio-tab="simulation" role="tab" aria-selected="false">Simulation</button>
+            </div>
+            <div id="studio-stale-pill" class="stale-indicator" hidden role="status" aria-live="polite">
+              <span class="stale-dot" aria-hidden="true"></span>
+              <span id="studio-stale-text">Data perlu dihitung ulang</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-studio-recompute">Hitung Ulang</button>
+            </div>
+          </div>
+          <div class="subbar-right">
+            <button type="button" class="btn btn-ghost btn-sm" data-jump-workspace="data:reports" title="Buka ekspor laporan &amp; CSV secara kontekstual">Laporan / Ekspor</button>
+          </div>
+        </div>
+
+        <section id="workspace-stage-shell" class="stage-workspace is-inspector-hidden" aria-label="Design Studio Kanvas Arena">
           <div class="stage-area">
             <!-- Single Sleek Planner Command Strip (Hidden in Simulation) -->
             <div id="planner-toolbar" class="tool-bar" role="toolbar" aria-label="Alat gambar dan konfigurasi grid">
@@ -479,7 +479,8 @@
               </div>
               <div class="action-row">
                 <span class="tag-provenance" data-source="planned">Planned model</span>
-                <button type="button" class="btn btn-primary" data-jump-workspace="simulation">Simulasikan jalur</button>
+                <button type="button" class="btn btn-primary" data-jump-workspace="studio:simulation">Simulasikan jalur</button>
+                <button type="button" class="btn btn-ghost" data-jump-workspace="data:reports">Ekspor Laporan</button>
               </div>
             </div>
 
@@ -583,13 +584,17 @@
                 <p class="page-desc">Konfigurasi multi-MCU (Arduino Nano AVR &amp; keluarga ESP32), registrasi komponen modular, pemetaan pin, validasi kompatibilitas 11-titik, dan generasi firmware.</p>
               </div>
               <div class="action-row">
+                <div class="segmented-tabs" role="tablist" aria-label="Sub-bagian Hardware">
+                  <button type="button" class="seg-tab" id="tab-hw-config" data-hw-tab="config" role="tab" aria-selected="true">Konfigurasi &amp; Pin</button>
+                  <button type="button" class="seg-tab" id="tab-hw-firmware" data-hw-tab="firmware" role="tab" aria-selected="false">Validasi &amp; Firmware</button>
+                </div>
                 <span class="tag-provenance" data-source="untested">Physical: Not tested</span>
-                <button type="button" class="btn" id="btn-hw-export-json">Export config JSON</button>
+                <button type="button" class="btn btn-sm" id="btn-hw-export-json">Export JSON</button>
               </div>
             </div>
 
-            <div class="grid-2-wide">
-              <div class="panel-section" style="gap: var(--space-5);">
+            <div class="hw-tab-shell">
+              <div id="hw-panel-config" class="panel-section" style="gap: var(--space-5);">
                 <div class="surface-panel">
                   <div class="surface-panel-header">
                     <h3 class="panel-title">Target MCU &amp; board profile</h3>
@@ -648,7 +653,7 @@
                 </div>
               </div>
 
-              <div class="panel-section" style="gap: var(--space-5);">
+              <div id="hw-panel-firmware" class="panel-section" style="gap: var(--space-5);" hidden>
                 <div class="surface-panel">
                   <div class="surface-panel-header">
                     <h3 class="panel-title">Compatibility validator (11-point)</h3>
@@ -671,7 +676,7 @@
                   </div>
                   <div class="action-row">
                     <button type="button" class="btn btn-primary" id="btn-export-ino">Generate Firmware (.ino)</button>
-                    <button type="button" class="btn btn-ghost" data-jump-workspace="monitor">Serial Monitor</button>
+                    <button type="button" class="btn btn-ghost" data-jump-workspace="live">Buka Live Control</button>
                   </div>
                   <pre id="hw-build-info" class="code-output">Klik Generate Firmware (.ino) untuk menghasilkan kode multi-MCU tervalidasi.</pre>
                 </div>
@@ -681,18 +686,19 @@
         </section>
 
         <!-- ===============================================================
-             WORKSPACE 6: MONITOR (SERIAL, MQTT WIRELESS, SAFETY & TELEMETRY)
+             WORKSPACE C: LIVE CONTROL (SERIAL, MQTT WIRELESS, SAFETY & TELEMETRY)
              =============================================================== -->
-        <section id="view-monitor" class="page-workspace" aria-label="Monitor & Telemetry Workspace" hidden>
+        <section id="view-monitor" class="page-workspace" aria-label="Live Control Workspace" hidden>
           <div class="page-container">
             <div class="page-header">
               <div>
-                <h2 class="page-title">Hardware monitor &amp; wireless telemetry</h2>
+                <h2 class="page-title">Live Control &amp; Telemetry</h2>
                 <p class="page-desc">Komunikasi USB Web Serial (AVR/ESP32), MQTT Wireless over WSS (EMQX Cloud — ESP32), Mock Offline, kontrol keselamatan eksplisit, dan impor log manual.</p>
               </div>
               <div class="action-row">
                 <span id="hw-conn-status" class="status-pill" data-state="idle">Offline</span>
                 <span id="monitor-source-badge" class="tag-provenance" data-source="untested">Disconnected</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-workspace="data:reports">Laporan / Ekspor</button>
               </div>
             </div>
 
@@ -861,7 +867,7 @@
                   <h3 class="panel-title">Manual serial log fallback</h3>
                   <p class="panel-subtitle">Tempel rekaman serial (<code>LOG,t,x,y,yaw,depan</code> atau <code>x,y</code>) untuk overlay magenta &amp; metrik CTE.</p>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm" data-jump-workspace="planner">Lihat di kanvas</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-jump-workspace="studio:planner">Lihat di kanvas</button>
               </div>
               <label class="sr-only" for="serial-log">Input baris log Serial</label>
               <textarea
@@ -878,8 +884,20 @@
         </section>
 
         <!-- ===============================================================
-             WORKSPACE 7: PROJECTS & SCENARIO COMPARISON
+             WORKSPACE D: PROJECT & DATA (PROYEK & SKENARIO | LAPORAN & EKSPOR)
              =============================================================== -->
+        <div id="data-subbar" class="workspace-subbar" role="region" aria-label="Mode Project dan Data" hidden>
+          <div class="subbar-left">
+            <div class="segmented-tabs" role="tablist" aria-label="Aktivitas Project dan Data">
+              <button type="button" class="seg-tab" id="tab-data-projects" data-data-tab="projects" role="tab" aria-selected="true">Proyek &amp; Skenario</button>
+              <button type="button" class="seg-tab" id="tab-data-reports" data-data-tab="reports" role="tab" aria-selected="false">Laporan &amp; Ekspor</button>
+            </div>
+          </div>
+          <div class="subbar-right">
+            <button type="button" class="btn btn-ghost btn-sm" data-jump-workspace="studio:planner">Kembali ke Design Studio</button>
+          </div>
+        </div>
+
         <section id="view-projects" class="page-workspace" aria-label="Projects & Scenario Management Workspace" hidden>
           <div class="page-container">
             <div class="page-header">
@@ -1029,76 +1047,79 @@
         </section>
 
         <!-- ===============================================================
-             WORKSPACE 9: SETTINGS & PREFERENCES
+             GLOBAL SETTINGS DRAWER (Accessible from Topbar Gear / Ctrl+,)
              =============================================================== -->
-        <section id="view-settings" class="page-workspace" aria-label="Application Settings Workspace" hidden>
-          <div class="page-container">
-            <div class="page-header">
-              <div>
-                <h2 class="page-title">Settings &amp; environment</h2>
-                <p class="page-desc">Preferensi fungsional ruang kerja, pintasan keyboard, dan informasi kompatibilitas browser.</p>
+        <div id="settings-backdrop" class="drawer-backdrop" hidden aria-hidden="true"></div>
+        <aside id="view-settings" class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-drawer-title" hidden>
+          <div class="settings-drawer-header">
+            <div>
+              <h2 id="settings-drawer-title" class="panel-title">Pengaturan Global</h2>
+              <p class="panel-subtitle">Preferensi ruang kerja, pintasan keyboard, dan lingkungan browser.</p>
+            </div>
+            <button type="button" id="btn-close-settings" class="btn btn-ghost btn-icon" aria-label="Tutup pengaturan">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+
+          <div class="settings-drawer-body">
+            <div class="surface-panel">
+              <h3 class="panel-title">Preferensi workspace</h3>
+              <div class="param-grid">
+                <div class="field-group">
+                  <label class="field-label" for="set-grid-res">Resolusi grid arena</label>
+                  <select id="set-grid-res" class="select-control mono">
+                    <option value="1">1 cm (122×122)</option>
+                    <option value="2" selected>2 cm (61×61)</option>
+                    <option value="4">4 cm (31×31)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="set-default-baud">Default serial baud rate</label>
+                  <select id="set-default-baud" class="select-control mono">
+                    <option value="9600">9600 bps</option>
+                    <option value="57600">57600 bps</option>
+                    <option value="115200" selected>115200 bps</option>
+                  </select>
+                </div>
+              </div>
+
+              <label class="checkbox-control" for="set-show-safety">
+                <input type="checkbox" id="set-show-safety" checked>
+                <span>Tampilkan lapisan zona aman C-space pada kanvas arena</span>
+              </label>
+
+              <label class="checkbox-control" for="set-show-inspector">
+                <input type="checkbox" id="set-show-inspector">
+                <span>Tampilkan Contextual Inspector kanan di Design Studio</span>
+              </label>
+
+              <label class="checkbox-control" for="set-show-utility">
+                <input type="checkbox" id="set-show-utility">
+                <span>Tampilkan Bottom Utility Console (Activity Log, Validation &amp; Serial)</span>
+              </label>
+
+              <div class="action-row">
+                <button type="button" class="btn btn-danger btn-sm" id="btn-reset-baseline-params">Reset parameter robot ke baseline</button>
               </div>
             </div>
 
-            <div class="grid-2">
-              <div class="surface-panel">
-                <h3 class="panel-title">Preferensi workspace</h3>
-                <div class="param-grid">
-                  <div class="field-group">
-                    <label class="field-label" for="set-grid-res">Resolusi grid arena</label>
-                    <select id="set-grid-res" class="select-control mono">
-                      <option value="1">1 cm (122×122)</option>
-                      <option value="2" selected>2 cm (61×61)</option>
-                      <option value="4">4 cm (31×31)</option>
-                    </select>
-                  </div>
-                  <div class="field-group">
-                    <label class="field-label" for="set-default-baud">Default serial baud rate</label>
-                    <select id="set-default-baud" class="select-control mono">
-                      <option value="9600">9600 bps</option>
-                      <option value="57600">57600 bps</option>
-                      <option value="115200" selected>115200 bps</option>
-                    </select>
-                  </div>
-                </div>
-
-                <label class="checkbox-control" for="set-show-safety">
-                  <input type="checkbox" id="set-show-safety" checked>
-                  <span>Tampilkan lapisan zona aman C-space pada kanvas arena</span>
-                </label>
-
-                <label class="checkbox-control" for="set-show-inspector">
-                  <input type="checkbox" id="set-show-inspector" checked>
-                  <span>Tampilkan Contextual Inspector kanan di Planner &amp; Simulation</span>
-                </label>
-
-                <label class="checkbox-control" for="set-show-utility">
-                  <input type="checkbox" id="set-show-utility">
-                  <span>Tampilkan Bottom Utility Console (Activity Log, Validation &amp; Serial)</span>
-                </label>
-
-                <div class="action-row">
-                  <button type="button" class="btn btn-danger" id="btn-reset-baseline-params">Reset parameter robot ke baseline</button>
-                </div>
-              </div>
-
-              <div class="surface-panel">
-                <h3 class="panel-title">Pintasan keyboard &amp; browser</h3>
-                <table class="kinematics-table">
-                  <tbody>
-                    <tr><th>Alat edit arena (Planner)</th><td><span class="kbd">1</span> Tembok · <span class="kbd">2</span> Hapus · <span class="kbd">3</span> Start · <span class="kbd">4</span> Goal</td></tr>
-                    <tr><th>Undo peta</th><td><span class="kbd">Ctrl</span> + <span class="kbd">Z</span></td></tr>
-                    <tr><th>Simpan proyek aktif</th><td><span class="kbd">Ctrl</span> + <span class="kbd">S</span></td></tr>
-                    <tr><th>Buka / tutup console</th><td><span class="kbd">Ctrl</span> + <span class="kbd">J</span></td></tr>
-                    <tr><th>Pindah workspace</th><td><span class="kbd">Alt</span> + <span class="kbd">1</span> s/d <span class="kbd">9</span></td></tr>
-                    <tr><th>Web Serial API</th><td id="set-webserial-status">Memeriksa…</td></tr>
-                    <tr><th>Storage backend</th><td id="set-storage-backend">IndexedDB</td></tr>
-                  </tbody>
-                </table>
-              </div>
+            <div class="surface-panel">
+              <h3 class="panel-title">Pintasan keyboard &amp; browser</h3>
+              <table class="kinematics-table">
+                <tbody>
+                  <tr><th>Area kerja utama</th><td><span class="kbd">Alt</span> + <span class="kbd">1</span>–<span class="kbd">5</span></td></tr>
+                  <tr><th>Alat edit arena (Planner)</th><td><span class="kbd">1</span> Tembok · <span class="kbd">2</span> Hapus · <span class="kbd">3</span> Start · <span class="kbd">4</span> Goal</td></tr>
+                  <tr><th>Undo peta</th><td><span class="kbd">Ctrl</span> + <span class="kbd">Z</span></td></tr>
+                  <tr><th>Simpan proyek aktif</th><td><span class="kbd">Ctrl</span> + <span class="kbd">S</span></td></tr>
+                  <tr><th>Buka / tutup console</th><td><span class="kbd">Ctrl</span> + <span class="kbd">J</span></td></tr>
+                  <tr><th>Pengaturan global</th><td><span class="kbd">Ctrl</span> + <span class="kbd">,</span></td></tr>
+                  <tr><th>Web Serial API</th><td id="set-webserial-status">Memeriksa…</td></tr>
+                  <tr><th>Storage backend</th><td id="set-storage-backend">IndexedDB</td></tr>
+                </tbody>
+              </table>
             </div>
           </div>
-        </section>
+        </aside>
       </main>
 
       <!-- Collapsible Bottom Utility Panel (Default Hidden) -->
@@ -1131,21 +1152,21 @@
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
       <span>Overview</span>
     </button>
-    <button type="button" class="mobile-nav-btn" data-workspace="planner" aria-current="page">
+    <button type="button" class="mobile-nav-btn" data-workspace="studio" aria-current="page">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M5 11V6h3.5v3H11V5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>Planner</span>
-    </button>
-    <button type="button" class="mobile-nav-btn" data-workspace="trajectory" aria-current="false">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 13.5V2.5M2.5 13.5h11M4.5 10.5l2.5-4 2.5 2 3-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>Trajectory</span>
-    </button>
-    <button type="button" class="mobile-nav-btn" data-workspace="simulation" aria-current="false">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M6.5 5.5l4 2.5-4 2.5v-5z" fill="currentColor" stroke="none"/></svg>
-      <span>Simulasi</span>
+      <span>Studio</span>
     </button>
     <button type="button" class="mobile-nav-btn" data-workspace="hardware" aria-current="false">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/><path d="M6.5 2v2.5M9.5 2v2.5M6.5 11.5V14M9.5 11.5V14M2 6.5h2.5M2 9.5h2.5M11.5 6.5H14M11.5 9.5H14" stroke-linecap="round"/></svg>
       <span>Hardware</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-workspace="live" aria-current="false">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M4.5 8h2l1.2-2.5 1.6 5 1.2-2.5h1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Live</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-workspace="data" aria-current="false">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5z"/></svg>
+      <span>Data</span>
     </button>
   </nav>
 

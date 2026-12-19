@@ -1,28 +1,27 @@
 /**
- * Global Application Shell Controller (Phase 6)
+ * Workflow-Centric Application Shell & Lightweight Hash Router
  * Manages:
- * - 9-workspace navigation with URL hash synchronization
- * - Collapsible sidebar (desktop) & slide-over drawer (tablet/mobile)
- * - Contextual right inspector toggle (Planner & Simulation)
- * - Collapsible bottom utility drawer (Activity Log, Validation, Serial Mirror)
+ * - 5 primary workflow areas: Overview, Design Studio (Planner|Trajectory|Simulation),
+ *   Hardware (Konfigurasi & Pin | Validasi & Firmware), Live Control, Project & Data (Proyek|Laporan)
+ * - Global Settings slide-over drawer (Topbar gear / Ctrl+, / #settings)
+ * - Backward-compatible URL hash routing (#planner, #trajectory, #simulation, #monitor, #projects, #reports)
+ * - Collapsible sidebar (desktop), slide-over drawer (tablet/mobile), contextual inspector, bottom utility drawer
  * - Native <dialog> confirmation prompts
  */
 
 const $ = (id) => document.getElementById(id);
 
 export const WORKSPACES = [
-  { id: 'overview', label: 'Overview', usesStage: false },
-  { id: 'planner', label: 'Planner', usesStage: true },
-  { id: 'trajectory', label: 'Trajectory', usesStage: false },
-  { id: 'simulation', label: 'Simulation', usesStage: true },
-  { id: 'hardware', label: 'Hardware', usesStage: false },
-  { id: 'monitor', label: 'Monitor', usesStage: false },
-  { id: 'projects', label: 'Projects', usesStage: false },
-  { id: 'reports', label: 'Reports', usesStage: false },
-  { id: 'settings', label: 'Settings', usesStage: false }
+  { id: 'overview', label: 'Overview' },
+  { id: 'studio', label: 'Design Studio' },
+  { id: 'hardware', label: 'Hardware' },
+  { id: 'live', label: 'Live Control' },
+  { id: 'data', label: 'Project & Data' }
 ];
 
-const WORKSPACE_MAP = new Map(WORKSPACES.map((w) => [w.id, w]));
+const STUDIO_TABS = new Set(['planner', 'trajectory', 'simulation']);
+const HARDWARE_TABS = new Set(['config', 'firmware']);
+const DATA_TABS = new Set(['projects', 'reports']);
 
 const timeFormatter = new Intl.DateTimeFormat('id-ID', {
   hour: '2-digit',
@@ -34,57 +33,132 @@ const timeFormatter = new Intl.DateTimeFormat('id-ID', {
 export class AppShellController {
   constructor({ onWorkspaceChange }) {
     this.onWorkspaceChange = onWorkspaceChange;
-    this.activeWorkspace = 'planner';
+    this.activeArea = 'studio';
+    this.activeStudioTab = 'planner';
+    this.activeHardwareTab = 'config';
+    this.activeDataTab = 'projects';
+    this.activeWorkspace = 'planner'; // Leaf view id for backward-compatible callers
     this.sidebarCollapsed = false;
-    this.inspectorOpen = true;
+    this.inspectorOpen = false; // Collapsed by default for maximum Design Studio canvas space
     this.utilityOpen = false;
+    this.settingsOpen = false;
     this.activeUtilityTab = 'activity';
     this.activityLogs = [];
 
     this.#bindShellEvents();
-    this.logActivity('A* Robot Planner Workspace siap.');
+    this.setInspectorOpen(false);
+    this.logActivity('A* Robot Planner Workstation siap.');
 
-    // Read initial hash if valid
-    const initialHash = window.location.hash.replace(/^#/, '').toLowerCase();
-    if (WORKSPACE_MAP.has(initialHash)) {
-      this.activeWorkspace = initialHash;
+    // Read initial hash (supports both new #studio/planner and legacy #monitor/#planner hashes)
+    const initialRaw = window.location.hash.replace(/^#/, '').toLowerCase();
+    if (initialRaw === 'settings') {
+      this.navigate('studio', 'planner', false);
+      this.setSettingsOpen(true);
+    } else if (initialRaw) {
+      const parsed = this.parseRoute(initialRaw);
+      this.navigate(parsed.area, parsed.subtab, false);
+    } else {
+      this.navigate('studio', 'planner', false);
     }
-    this.setWorkspace(this.activeWorkspace, false);
+  }
+
+  parseRoute(raw) {
+    const clean = String(raw || '').trim().toLowerCase().replace(/^#/, '');
+    if (!clean) return { area: 'studio', subtab: this.activeStudioTab };
+
+    // Support both slash (#studio/trajectory) and colon (studio:trajectory)
+    const parts = clean.split(/[/:]/).filter(Boolean);
+    const first = parts[0];
+    const second = parts[1] || null;
+
+    if (first === 'overview') return { area: 'overview', subtab: null };
+    if (first === 'studio') {
+      return { area: 'studio', subtab: STUDIO_TABS.has(second) ? second : this.activeStudioTab };
+    }
+    if (first === 'planner' || first === 'trajectory' || first === 'simulation') {
+      return { area: 'studio', subtab: first };
+    }
+    if (first === 'hardware') {
+      return { area: 'hardware', subtab: HARDWARE_TABS.has(second) ? second : this.activeHardwareTab };
+    }
+    if (first === 'live' || first === 'monitor') {
+      return { area: 'live', subtab: null };
+    }
+    if (first === 'data') {
+      return { area: 'data', subtab: DATA_TABS.has(second) ? second : this.activeDataTab };
+    }
+    if (first === 'projects' || first === 'reports') {
+      return { area: 'data', subtab: first };
+    }
+    return { area: 'studio', subtab: 'planner' };
   }
 
   #bindShellEvents() {
     // Primary sidebar + mobile bottom nav buttons
     document.querySelectorAll('[data-workspace]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.setWorkspace(btn.dataset.workspace);
+        const parsed = this.parseRoute(btn.dataset.workspace);
+        this.navigate(parsed.area, parsed.subtab);
         this.closeMobileNav();
       });
     });
 
-    // Quick jump buttons inside workspaces
+    // Internal segmented tabs: Design Studio
+    document.querySelectorAll('[data-studio-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.navigate('studio', btn.dataset.studioTab);
+      });
+    });
+
+    // Internal segmented tabs: Hardware
+    document.querySelectorAll('[data-hw-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.navigate('hardware', btn.dataset.hwTab);
+      });
+    });
+
+    // Internal segmented tabs: Project & Data
+    document.querySelectorAll('[data-data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.navigate('data', btn.dataset.dataTab);
+      });
+    });
+
+    // Contextual quick jump buttons
     document.querySelectorAll('[data-jump-workspace]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.setWorkspace(btn.dataset.jumpWorkspace);
+        const raw = btn.dataset.jumpWorkspace;
+        if (raw === 'settings') {
+          this.setSettingsOpen(true);
+          return;
+        }
+        const parsed = this.parseRoute(raw);
+        this.navigate(parsed.area, parsed.subtab);
       });
     });
 
     document.querySelectorAll('[data-workspace-link]').forEach((link) => {
       link.addEventListener('click', (e) => {
         e.preventDefault();
-        this.setWorkspace(link.dataset.workspaceLink);
+        const parsed = this.parseRoute(link.dataset.workspaceLink);
+        this.navigate(parsed.area, parsed.subtab);
       });
     });
 
-    // Topbar chips
-    $('topbar-project-btn')?.addEventListener('click', () => this.setWorkspace('projects'));
-    $('topbar-mcu-chip')?.addEventListener('click', () => this.setWorkspace('hardware'));
-    $('topbar-conn-chip')?.addEventListener('click', () => this.setWorkspace('monitor'));
+    // Topbar contextual chips & Global Settings drawer
+    $('topbar-project-btn')?.addEventListener('click', () => this.navigate('data', 'projects'));
+    $('topbar-mcu-chip')?.addEventListener('click', () => this.navigate('hardware', 'config'));
+    $('topbar-conn-chip')?.addEventListener('click', () => this.navigate('live'));
+    $('btn-topbar-settings')?.addEventListener('click', () => this.setSettingsOpen(!this.settingsOpen));
+    $('btn-close-settings')?.addEventListener('click', () => this.setSettingsOpen(false));
+    $('settings-backdrop')?.addEventListener('click', () => this.setSettingsOpen(false));
 
     // Desktop sidebar collapse
     $('btn-sidebar-toggle')?.addEventListener('click', () => {
       this.sidebarCollapsed = !this.sidebarCollapsed;
       $('app-shell').classList.toggle('is-sidebar-collapsed', this.sidebarCollapsed);
       $('btn-sidebar-toggle').setAttribute('aria-expanded', String(!this.sidebarCollapsed));
+      this.#notifyResize();
     });
 
     // Mobile drawer menu
@@ -99,9 +173,11 @@ export class AppShellController {
     // Contextual inspector toggle
     $('btn-toggle-inspector')?.addEventListener('click', () => {
       this.setInspectorOpen(!this.inspectorOpen);
+      this.#notifyResize();
     });
     $('btn-close-inspector')?.addEventListener('click', () => {
       this.setInspectorOpen(false);
+      this.#notifyResize();
     });
 
     // Bottom utility drawer toggle
@@ -132,6 +208,7 @@ export class AppShellController {
     // Sync Settings toggles
     $('set-show-inspector')?.addEventListener('change', (e) => {
       this.setInspectorOpen(e.target.checked);
+      this.#notifyResize();
     });
     $('set-show-utility')?.addEventListener('change', (e) => {
       this.setUtilityOpen(e.target.checked);
@@ -139,35 +216,69 @@ export class AppShellController {
 
     // Browser hash navigation
     window.addEventListener('hashchange', () => {
-      const target = window.location.hash.replace(/^#/, '').toLowerCase();
-      if (WORKSPACE_MAP.has(target) && target !== this.activeWorkspace) {
-        this.setWorkspace(target, false);
+      const raw = window.location.hash.replace(/^#/, '').toLowerCase();
+      if (raw === 'settings') {
+        this.setSettingsOpen(true);
+        return;
       }
+      const parsed = this.parseRoute(raw);
+      this.navigate(parsed.area, parsed.subtab, false);
     });
 
-    // Keyboard shortcuts: Alt+1..9 workspaces, Ctrl+J utility console, Esc close mobile drawer
+    // Keyboard shortcuts: Alt+1..5 areas, Ctrl+J console, Ctrl+, settings, Esc close drawers
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         this.closeMobileNav();
+        if (this.settingsOpen) this.setSettingsOpen(false);
+        return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault();
         this.setUtilityOpen(!this.utilityOpen);
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        this.setSettingsOpen(!this.settingsOpen);
+        return;
+      }
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const idx = Number(e.key) - 1;
         if (idx >= 0 && idx < WORKSPACES.length) {
           e.preventDefault();
-          this.setWorkspace(WORKSPACES[idx].id);
+          const ws = WORKSPACES[idx];
+          const parsed = this.parseRoute(ws.id);
+          this.navigate(parsed.area, parsed.subtab);
         }
       }
     });
   }
 
+  #notifyResize() {
+    if (this.activeArea === 'studio' && (this.activeStudioTab === 'planner' || this.activeStudioTab === 'simulation')) {
+      setTimeout(() => {
+        if (typeof this.onWorkspaceChange === 'function') {
+          this.onWorkspaceChange(this.activeWorkspace);
+        }
+      }, 220);
+    }
+  }
+
   closeMobileNav() {
     $('app-shell')?.classList.remove('is-mobile-nav-open');
     $('btn-mobile-menu')?.setAttribute('aria-expanded', 'false');
+  }
+
+  setSettingsOpen(open) {
+    this.settingsOpen = Boolean(open);
+    const drawer = $('view-settings');
+    const backdrop = $('settings-backdrop');
+    if (drawer) drawer.hidden = !this.settingsOpen;
+    if (backdrop) backdrop.hidden = !this.settingsOpen;
+    $('btn-topbar-settings')?.setAttribute('aria-expanded', String(this.settingsOpen));
+    if (this.settingsOpen) {
+      $('btn-close-settings')?.focus();
+    }
   }
 
   setInspectorOpen(open) {
@@ -188,35 +299,110 @@ export class AppShellController {
     if (chk) chk.checked = this.utilityOpen;
   }
 
-  setWorkspace(wsId, updateHash = true) {
-    const ws = WORKSPACE_MAP.get(wsId) || WORKSPACE_MAP.get('planner');
-    this.activeWorkspace = ws.id;
+  setStudioStale(isStale, reason = 'Data perlu dihitung ulang') {
+    const pill = $('studio-stale-pill');
+    const text = $('studio-stale-text');
+    if (!pill) return;
+    pill.hidden = !isStale;
+    if (text && reason) text.textContent = reason;
+  }
 
-    // Update nav items aria-current
+  // Backward-compatible alias for older callers
+  setWorkspace(wsId, updateHash = true) {
+    if (wsId === 'settings') {
+      this.setSettingsOpen(true);
+      return;
+    }
+    const parsed = this.parseRoute(wsId);
+    this.navigate(parsed.area, parsed.subtab, updateHash);
+  }
+
+  navigate(area, subtab = null, updateHash = true) {
+    this.activeArea = area;
+    if (area === 'studio' && STUDIO_TABS.has(subtab)) {
+      this.activeStudioTab = subtab;
+    } else if (area === 'hardware' && HARDWARE_TABS.has(subtab)) {
+      this.activeHardwareTab = subtab;
+    } else if (area === 'data' && DATA_TABS.has(subtab)) {
+      this.activeDataTab = subtab;
+    }
+
+    // Resolve leaf workspace id for downstream callbacks (main.js, chartSuite, renderer, etc.)
+    let leafId = area;
+    let hashStr = area;
+    let topbarTitle = 'Design Studio';
+
+    if (area === 'overview') {
+      leafId = 'overview';
+      hashStr = 'overview';
+      topbarTitle = 'Overview';
+    } else if (area === 'studio') {
+      leafId = this.activeStudioTab;
+      hashStr = `studio/${this.activeStudioTab}`;
+      const subLabels = { planner: 'Planner', trajectory: 'Trajectory', simulation: 'Simulation' };
+      topbarTitle = `Design Studio · ${subLabels[this.activeStudioTab]}`;
+    } else if (area === 'hardware') {
+      leafId = 'hardware';
+      hashStr = this.activeHardwareTab === 'config' ? 'hardware' : `hardware/${this.activeHardwareTab}`;
+      topbarTitle = this.activeHardwareTab === 'firmware' ? 'Hardware · Firmware' : 'Hardware';
+    } else if (area === 'live') {
+      leafId = 'monitor';
+      hashStr = 'live';
+      topbarTitle = 'Live Control';
+    } else if (area === 'data') {
+      leafId = this.activeDataTab;
+      hashStr = `data/${this.activeDataTab}`;
+      topbarTitle = this.activeDataTab === 'reports' ? 'Project & Data · Laporan' : 'Project & Data';
+    }
+
+    this.activeWorkspace = leafId;
+
+    // 1. Update primary sidebar + mobile bottom nav aria-current
     document.querySelectorAll('[data-workspace]').forEach((btn) => {
-      btn.setAttribute('aria-current', btn.dataset.workspace === ws.id ? 'page' : 'false');
+      btn.setAttribute('aria-current', btn.dataset.workspace === area ? 'page' : 'false');
     });
 
-    // Update topbar title & inspector button visibility
+    // 2. Update internal segmented tabs
+    document.querySelectorAll('[data-studio-tab]').forEach((btn) => {
+      btn.setAttribute('aria-selected', String(btn.dataset.studioTab === this.activeStudioTab));
+    });
+    document.querySelectorAll('[data-hw-tab]').forEach((btn) => {
+      btn.setAttribute('aria-selected', String(btn.dataset.hwTab === this.activeHardwareTab));
+    });
+    document.querySelectorAll('[data-data-tab]').forEach((btn) => {
+      btn.setAttribute('aria-selected', String(btn.dataset.dataTab === this.activeDataTab));
+    });
+
+    // 3. Update topbar title & inspector button visibility (only on canvas stage modes)
+    const usesStage = area === 'studio' && (this.activeStudioTab === 'planner' || this.activeStudioTab === 'simulation');
     const titleEl = $('topbar-workspace-title');
-    if (titleEl) titleEl.textContent = ws.label;
-
+    if (titleEl) titleEl.textContent = topbarTitle;
     const inspBtn = $('btn-toggle-inspector');
-    if (inspBtn) inspBtn.hidden = !ws.usesStage;
+    if (inspBtn) inspBtn.hidden = !usesStage;
 
-    // Toggle stage shell vs full-page views
+    // 4. Toggle workflow subbars
+    if ($('studio-subbar')) $('studio-subbar').hidden = area !== 'studio';
+    if ($('data-subbar')) $('data-subbar').hidden = area !== 'data';
+
+    // 5. Toggle stage shell vs full-page views
     const stageShell = $('workspace-stage-shell');
-    stageShell.hidden = !ws.usesStage;
+    if (stageShell) stageShell.hidden = !usesStage;
 
-    const pageIds = ['overview', 'trajectory', 'hardware', 'monitor', 'projects', 'reports', 'settings'];
+    const pageIds = ['overview', 'trajectory', 'hardware', 'monitor', 'projects', 'reports'];
     for (const pid of pageIds) {
       const el = $(`view-${pid}`);
-      if (el) el.hidden = ws.id !== pid;
+      if (el) el.hidden = leafId !== pid;
+    }
+
+    // Toggle Hardware internal sub-panels
+    if (area === 'hardware') {
+      if ($('hw-panel-config')) $('hw-panel-config').hidden = this.activeHardwareTab !== 'config';
+      if ($('hw-panel-firmware')) $('hw-panel-firmware').hidden = this.activeHardwareTab !== 'firmware';
     }
 
     // Configure shared Stage for Planner vs Simulation
-    if (ws.usesStage) {
-      const isPlanner = ws.id === 'planner';
+    if (usesStage) {
+      const isPlanner = this.activeStudioTab === 'planner';
       $('planner-toolbar').hidden = !isPlanner;
       $('inspector-planner').hidden = !isPlanner;
       $('inspector-simulation').hidden = isPlanner;
@@ -225,16 +411,16 @@ export class AppShellController {
         : 'Differential Drive Simulation';
     }
 
-    if (updateHash && window.location.hash !== `#${ws.id}`) {
+    if (updateHash && window.location.hash !== `#${hashStr}`) {
       try {
-        history.replaceState(null, '', `#${ws.id}`);
+        history.replaceState(null, '', `#${hashStr}`);
       } catch {
         // Ignore in restricted environments
       }
     }
 
     if (typeof this.onWorkspaceChange === 'function') {
-      this.onWorkspaceChange(ws.id);
+      this.onWorkspaceChange(leafId);
     }
   }
 
