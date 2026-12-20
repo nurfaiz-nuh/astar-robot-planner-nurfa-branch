@@ -914,6 +914,11 @@
                       <canvas id="wasd-live-map-canvas" class="wasd-live-map-canvas" aria-label="Peta live GPS dan hitscan ultrasonik untuk uji gerak manual WASD"></canvas>
                     </div>
                     <div class="wasd-live-pose mono" id="wasd-live-pose-text">Menunggu telemetri live...</div>
+                    <div class="wasd-loc-row" id="wasd-loc-bar">
+                      <span class="wasd-live-pose mono" id="wasd-loc-text">EST L/F/R: --</span>
+                      <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-sync-loc" disabled title="Geser offset visual peta agar marker LIVE cocok dengan estimasi L/F/R (tanpa menggerakkan motor)">Sinkron</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-reset-loc" disabled title="Reset offset koreksi visual ke (0, 0)">Reset</button>
+                    </div>
                   </div>
                 </div>
               </div>

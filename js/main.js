@@ -23,6 +23,7 @@ import {
 import { buildSearchSnapshot, findPath } from './core/astar.js';
 import { analyzeTrajectory } from './core/kinematics.js';
 import { generateTrajectory } from './core/trajectory.js';
+import { estimatePoseFromUltrasonic } from './sim/ultrasonicLocalizer.js';
 import { computePathMetrics, parseSerialLog } from './core/logParser.js';
 import { downloadTextFile, generateTextReport } from './export/reportGenerator.js';
 import { ArenaCanvasRenderer } from './ui/canvasRenderer.js';
@@ -536,7 +537,8 @@ function renderCanvasOnly() {
     searchViz: state.searchViz,
     simState: playbackMode === 'sim' ? simulator.state : null,
     simUltrasonic: playbackMode === 'sim' ? simulator.getUltrasonicSnapshot() : null,
-    liveHardwarePose: state.liveHardwarePose || null
+    liveHardwarePose: state.liveHardwarePose || null,
+    localizedPose: state.localizedPose || null
   };
   if (renderer) renderer.render(payload);
   if (wasdMiniRenderer) {
@@ -1176,6 +1178,34 @@ function init() {
   renderer = new ArenaCanvasRenderer(canvas);
   const wasdMiniCanvas = $('wasd-live-map-canvas');
   if (wasdMiniCanvas) wasdMiniRenderer = new ArenaCanvasRenderer(wasdMiniCanvas);
+  $('btn-wasd-sync-loc')?.addEventListener('click', () => {
+    const est = state.localizedPose;
+    if (!est || !est.ok) return;
+    const prev = state.livePoseOffset || { dx: 0, dy: 0 };
+    state.livePoseOffset = {
+      dx: Number((prev.dx + est.dxCm).toFixed(1)),
+      dy: Number((prev.dy + est.dyCm).toFixed(1))
+    };
+    if (state.liveHardwarePose) {
+      state.liveHardwarePose.xCm = (state.liveHardwarePose.rawXCm ?? state.liveHardwarePose.xCm) + state.livePoseOffset.dx;
+      state.liveHardwarePose.yCm = (state.liveHardwarePose.rawYCm ?? state.liveHardwarePose.yCm) + state.livePoseOffset.dy;
+    }
+    state.localizedPose = null;
+    if ($('btn-wasd-sync-loc')) $('btn-wasd-sync-loc').disabled = true;
+    if ($('btn-wasd-reset-loc')) $('btn-wasd-reset-loc').disabled = false;
+    showToast($('toast-region'), { message: `Offset visual disinkronkan: (${state.livePoseOffset.dx}, ${state.livePoseOffset.dy}) cm.`, tone: 'success' });
+    renderCanvasOnly();
+  });
+  $('btn-wasd-reset-loc')?.addEventListener('click', () => {
+    state.livePoseOffset = { dx: 0, dy: 0 };
+    if (state.liveHardwarePose && Number.isFinite(state.liveHardwarePose.rawXCm)) {
+      state.liveHardwarePose.xCm = state.liveHardwarePose.rawXCm;
+      state.liveHardwarePose.yCm = state.liveHardwarePose.rawYCm;
+    }
+    if ($('btn-wasd-reset-loc')) $('btn-wasd-reset-loc').disabled = true;
+    showToast($('toast-region'), { message: 'Offset koreksi visual direset ke (0, 0).', tone: 'info' });
+    renderCanvasOnly();
+  });
   chartSuite = new EngineeringChartSuite($('charts-container'));
 
   appShell = new AppShellController({
@@ -1227,9 +1257,12 @@ function init() {
       let livePoseChanged = false;
       if (isConnected && tel && Number.isFinite(tel.xCm) && Number.isFinite(tel.yCm)) {
         const sCfg = hwWorkspace?.config?.sensors;
+        const off = state.livePoseOffset || { dx: 0, dy: 0 };
         const nextPose = {
-          xCm: tel.xCm,
-          yCm: tel.yCm,
+          xCm: tel.xCm + off.dx,
+          yCm: tel.yCm + off.dy,
+          rawXCm: tel.xCm,
+          rawYCm: tel.yCm,
           yawDeg: Number.isFinite(tel.yawDeg) ? tel.yawDeg : 0,
           navState: tel.navState || '',
           leftCm: Number.isFinite(Number(tel.leftCm)) ? Number(tel.leftCm) : null,
@@ -1248,6 +1281,30 @@ function init() {
           dChanged(prev.frontCm, nextPose.frontCm) ||
           dChanged(prev.rightCm, nextPose.rightCm);
         state.liveHardwarePose = nextPose;
+        const est = estimatePoseFromUltrasonic({
+          pose: nextPose,
+          wall: state.wall,
+          N: state.N,
+          cell: state.cell,
+          params: state.params,
+          sensorAngles: { leftDeg: nextPose.leftDeg, rightDeg: nextPose.rightDeg },
+          windowCm: 12,
+          stepCm: 2
+        });
+        state.localizedPose = est.ok ? est : null;
+        const locTxt = $('wasd-loc-text');
+        if (locTxt) {
+          if (est.ok) {
+            const sgn = (n) => (n >= 0 ? `+${n.toFixed(1)}` : n.toFixed(1));
+            locTxt.textContent = `EST L/F/R: (${sgn(est.dxCm)}, ${sgn(est.dyCm)}) cm · err ${est.meanErrorCm.toFixed(1)} · ${est.confidence}`;
+          } else {
+            locTxt.textContent = 'EST L/F/R: sensor valid kurang';
+          }
+        }
+        const syncBtn = $('btn-wasd-sync-loc');
+        const resetBtn = $('btn-wasd-reset-loc');
+        if (syncBtn) syncBtn.disabled = !(est.ok && est.shiftCm >= 0.5);
+        if (resetBtn) resetBtn.disabled = !(Math.abs(off.dx) >= 0.1 || Math.abs(off.dy) >= 0.1);
         if (Array.isArray(hwWorkspace?.manualTrack) && hwWorkspace.manualTrack.length > 0 && hwWorkspace.manualRecState !== 'idle') {
           state.liveTrail = hwWorkspace.manualTrack.map((p) => [p.xCm, p.yCm]);
           livePoseChanged = true;
@@ -1269,8 +1326,12 @@ function init() {
         }
       } else if (state.liveHardwarePose) {
         state.liveHardwarePose = null;
+        state.localizedPose = null;
         const poseTxt = $('wasd-live-pose-text');
         if (poseTxt) poseTxt.textContent = 'Menunggu telemetri live...';
+        const locTxt = $('wasd-loc-text');
+        if (locTxt) locTxt.textContent = 'EST L/F/R: --';
+        if ($('btn-wasd-sync-loc')) $('btn-wasd-sync-loc').disabled = true;
         livePoseChanged = true;
       }
       renderOverviewWorkspace();

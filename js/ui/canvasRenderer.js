@@ -116,6 +116,9 @@ export class ArenaCanvasRenderer {
     if (state.liveHardwarePose) {
       this.#drawLiveHardwareMarker(ctx, state.liveHardwarePose, state.params, toPxX, toPxY);
     }
+    if (state.localizedPose && state.liveHardwarePose && state.localizedPose.shiftCm >= 0.5) {
+      this.#drawLocalizedGhostMarker(ctx, state.liveHardwarePose, state.localizedPose, toPxX, toPxY);
+    }
     this.#drawCursorCell(ctx, state.hoverCell, state.cell, toPxX, s);
 
     ctx.restore();
@@ -434,6 +437,38 @@ export class ArenaCanvasRenderer {
     ctx.textBaseline = 'bottom';
     ctx.fillStyle = '#f5d0fe';
     ctx.fillText('LIVE', 0, -14);
+    ctx.restore();
+  }
+
+  #drawLocalizedGhostMarker(ctx, livePose, estPose, toPxX, toPxY) {
+    const lx = toPxX(livePose.xCm);
+    const ly = toPxY(livePose.yCm);
+    const ex = toPxX(estPose.xCm);
+    const ey = toPxY(estPose.yCm);
+
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(lx, ly);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(ex, ey, 9, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.font = '600 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText('EST', ex, ey + 11);
     ctx.restore();
   }
 
