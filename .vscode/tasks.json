@@ -1,0 +1,30 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "PlatformIO: Build Astar ESP32-WROOM MQTT",
+      "type": "shell",
+      "command": "pio",
+      "args": ["run", "-e", "esp32-wroom32-mqtt"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$gcc"],
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "PlatformIO: Upload Astar ESP32-WROOM MQTT",
+      "type": "shell",
+      "command": "pio",
+      "args": ["run", "-e", "esp32-wroom32-mqtt", "-t", "upload"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "PlatformIO: Monitor Astar ESP32-WROOM MQTT",
+      "type": "shell",
+      "command": "pio",
+      "args": ["device", "monitor", "-e", "esp32-wroom32-mqtt"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}

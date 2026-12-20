@@ -19,6 +19,8 @@
 #include <string.h>
 #include <time.h>
 #include "astar_secrets.h"
+#include "certs/emqxsl-ca.h"
+#include "encoder_isr.h"
 
 #define FW_VERSION "4.1.0-MQTT"
 #define TARGET_MCU "ESP32"
@@ -151,7 +153,6 @@ const char* faultName(SafetyFault f) {
 }
 
 // --- PLATFORM ADAPTER: ESPRESSIF ARDUINO-ESP32 3.x (ESP32) ---
-#define HAL_ISR_ATTR IRAM_ATTR
 namespace hal {
   inline portMUX_TYPE gEncMux = portMUX_INITIALIZER_UNLOCKED;
   inline void initPwmPin(uint8_t pin, uint32_t freqHz) { ledcAttach(pin, freqHz, 8); ledcWrite(pin, 0); }
@@ -185,8 +186,6 @@ const float START_YAW_DEG = 180.0f;
 // --- ENCODER ISRs ---
 volatile int32_t gTicksL = 0;
 volatile int32_t gTicksR = 0;
-void HAL_ISR_ATTR isrEncLeft()  { gTicksL++; }
-void HAL_ISR_ATTR isrEncRight() { gTicksR++; }
 
 // --- MOTOR DRIVER ---
 void driveChannel(uint8_t pwmPin, uint8_t in1, uint8_t in2, int16_t cmd) {
