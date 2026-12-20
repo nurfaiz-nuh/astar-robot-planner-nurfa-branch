@@ -31,6 +31,8 @@
 #define HAS_MOTOR_STBY 0
 #define HAS_TRIPLE_ULTRASONIC 1
 #define SINGLE_ENCODER_RIGHT 0
+// Verified on robot: turning LEFT (CCW) gave CW on GY-521 mount -> inverted (-1)
+#define GYRO_Z_SIGN -1
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = 34;
@@ -56,7 +58,7 @@ const int8_t  PIN_I2C_SCL = 22;
 // --- PROVISIONAL ROBOT & SAFETY PARAMETERS ---
 // ENCODER MODE: Single-channel RISING ISR only (NOT quadrature A/B; direction not decoded).
 // PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
-const float WHEEL_R_CM    = 3.25f;
+const float WHEEL_R_CM    = 3.00f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / 20.0f;
 const float STOP_OBS_CM   = 10.0f;
 const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
@@ -76,6 +78,25 @@ const float KD_YAW = 0.40f;  // Heading derivative damping
 const float KP_ENC = 2.5f;   // Dual-encoder sync gain (equalizes Left vs Right pulses)
 const float KI_ENC = 0.05f;
 const float KD_ENC = 0.30f;
+
+// --- PIVOT TURN CONTROL (Linear scaling + pulse-and-coast near target to prevent overshoot/wobble) ---
+const int16_t  KICK_PWM         = 100;   // Breakaway pulse PWM to overcome static deadband
+const uint32_t KICK_MS          = 60UL;  // Breakaway pulse duration from standstill
+const int16_t  DRIVE_CRUISE_PWM = 85;    // Straight cruise PWM after kickstart (slow & safe)
+const float TURN_SCALE      = 0.50f;  // Linear turn PWM ratio relative to cruise PWM
+const float TURN_SLOW_DEG   = 22.0f;  // Enter pulse-and-coast braking zone below this error (deg)
+const float TURN_TOL_DEG    = 5.0f;   // Stop turning cleanly inside this tolerance (deg)
+const int16_t TURN_MIN_PWM  = 75;     // Sustaining PWM after breakaway
+const int16_t TURN_MAX_PWM  = 98;
+const uint32_t TURN_PULSE_ON_MS  = 28UL;
+const uint32_t TURN_PULSE_OFF_MS = 70UL;
+const uint32_t TURN_SETTLE_MS    = 120UL;
+uint32_t gTurnPulseMs = 0;
+bool gTurnPulseActive = false;
+uint32_t gTurnSettleMs = 0;
+uint32_t gMoveKickUntilMs = 0;
+uint32_t gManualKickUntilMs = 0;
+int16_t  gManualTargetL = 0, gManualTargetR = 0;
 
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
 enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
@@ -121,7 +142,7 @@ namespace hal {
 }
 
 // --- MISSION BUFFER (INITIALIZED FROM A* PLANNER, UPDATABLE VIA MQTT MISSION TRANSFER) ---
-Waypoint2D gWaypoints[MAX_WAYPOINTS] = { {77.0f, 15.0f}, {77.0f, 55.0f}, {103.0f, 55.0f}, {103.0f, 107.0f}, {17.0f, 107.0f} };
+Waypoint2D gWaypoints[MAX_WAYPOINTS] = { {75.0f, 15.0f}, {75.0f, 53.0f}, {105.0f, 53.0f}, {105.0f, 107.0f}, {17.0f, 107.0f} };
 uint8_t gNumWaypoints = 5;
 char gActiveMissionId[32] = "boot-plan";
 Waypoint2D gStagingWaypoints[MAX_WAYPOINTS];
@@ -166,7 +187,7 @@ void setMotors(int16_t lCmd, int16_t rCmd) {
 }
 
 // --- MPU6050 IMU DRIVER ---
-float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG;
+float gGyroBias = 0.0f, gYawDeg = START_YAW_DEG, gYawRateDps = 0.0f;
 uint32_t gLastImuUs = 0;
 bool gImuOk = false;
 uint8_t gImuFailCount = 0;
@@ -206,6 +227,7 @@ bool recalibrateImu(float resetYawDeg) {
   while (resetYawDeg > 180.0f) resetYawDeg -= 360.0f;
   while (resetYawDeg <= -180.0f) resetYawDeg += 360.0f;
   gYawDeg = resetYawDeg;
+  gYawRateDps = 0.0f;
   gLastImuUs = micros();
   gImuFailCount = 0;
   gImuOk = true;
@@ -221,8 +243,9 @@ void updateImu() {
   }
   gImuFailCount = 0;
   uint32_t now = micros();
-  float rate = dps - gGyroBias;
+  float rate = (dps - gGyroBias) * (float)GYRO_Z_SIGN;
   if (fabsf(rate) < 0.4f) rate = 0.0f;
+  gYawRateDps = rate;
   gYawDeg += rate * ((float)(now - gLastImuUs) * 1e-6f);
   gLastImuUs = now;
   while (gYawDeg > 180.0f) gYawDeg -= 360.0f;
@@ -276,6 +299,7 @@ float gEncInt = 0.0f, gEncPrevErr = 0.0f;
 uint32_t gLastPidUs = 0;
 int32_t gOdoPrevL = 0, gOdoPrevR = 0;
 uint32_t gLastOdoMs = 0;
+int16_t gLastLPwm = 0, gLastRPwm = 0;
 void resetStraightPid() {
   gYawInt = 0.0f; gYawPrevErr = 0.0f;
   gEncInt = 0.0f; gEncPrevErr = 0.0f;
@@ -295,14 +319,16 @@ void updateOdometry(uint32_t nowMs) {
 #endif
   gOdoPrevL = curL;
   gOdoPrevR = curR;
-  if (ds != 0.0f) {
+  // Single-channel encoders cannot detect wheel direction; skip integration during in-place pivot turns
+  bool turningInPlace = (gState == NAV_TURNING) || (gState == NAV_MANUAL && (gLastLPwm * gLastRPwm < 0));
+  if (!turningInPlace && ds != 0.0f) {
+    float dirSign = (gState == NAV_MANUAL && gLastLPwm < 0 && gLastRPwm < 0) ? -1.0f : 1.0f;
     float rad = gYawDeg * 0.01745329f;
-    gPosX += ds * cosf(rad);
-    gPosY += ds * sinf(rad);
+    gPosX += dirSign * ds * cosf(rad);
+    gPosY += dirSign * ds * sinf(rad);
   }
 }
 uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0, gManualUntilMs = 0;
-int16_t gLastLPwm = 0, gLastRPwm = 0;
 long gLastSeq = 0;
 char gSeenIds[16][32] = {};
 uint8_t gSeenHead = 0, gSeenCount = 0;
@@ -362,6 +388,9 @@ void beginWp(uint8_t idx) {
   gTargetYaw = wrapDeg(atan2f(dy, dx) * 57.2957795f);
   gSegStartL = hal::readAtomicInt32(&gTicksL);
   gSegStartR = hal::readAtomicInt32(&gTicksR);
+  gTurnPulseActive = false;
+  gTurnSettleMs = 0;
+  gTurnPulseMs = millis();
   gState = NAV_TURNING;
 }
 
@@ -578,13 +607,27 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     Serial.print(F(" R=")); Serial.print(gLastRPwm);
     Serial.print(F(" dur=")); Serial.println(durMs);
     if (gLastLPwm == 0 && gLastRPwm == 0) {
+      gManualTargetL = 0; gManualTargetR = 0;
+      gManualKickUntilMs = 0;
       setMotors(0, 0);
       gState = NAV_ARMED_IDLE;
       gManualUntilMs = 0;
     } else {
+      gManualTargetL = gLastLPwm;
+      gManualTargetR = gLastRPwm;
+      uint32_t nowK = millis();
+      // Breakaway kickstart at KICK_PWM when launching from rest below KICK_PWM
+      if ((abs(gManualTargetL) < KICK_PWM || abs(gManualTargetR) < KICK_PWM)) {
+        gManualKickUntilMs = nowK + KICK_MS;
+        int16_t kL = (gManualTargetL == 0) ? 0 : (gManualTargetL > 0 ? KICK_PWM : -KICK_PWM);
+        int16_t kR = (gManualTargetR == 0) ? 0 : (gManualTargetR > 0 ? KICK_PWM : -KICK_PWM);
+        setMotors(kL, kR);
+      } else {
+        gManualKickUntilMs = 0;
+        setMotors(gManualTargetL, gManualTargetR);
+      }
       gState = NAV_MANUAL;
-      gManualUntilMs = millis() + (uint32_t)durMs;
-      setMotors(gLastLPwm, gLastRPwm);
+      gManualUntilMs = nowK + (uint32_t)durMs;
     }
     publishAck(cmdId, cmd, true, "MANUAL_OK", "Manual drive active");
   } else if (strcmp(cmd, "MISSION_BEGIN") == 0) {
@@ -838,7 +881,13 @@ void loop() {
     } else if ((long)(nowMs - gManualUntilMs) >= 0) {
       setMotors(0, 0);
       gLastLPwm = 0; gLastRPwm = 0;
+      gManualTargetL = 0; gManualTargetR = 0;
+      gManualKickUntilMs = 0;
       gState = NAV_ARMED_IDLE;
+    } else if (gManualKickUntilMs > 0 && (long)(nowMs - gManualKickUntilMs) >= 0) {
+      // Kickstart finished: drop smoothly to user-requested PWM
+      gManualKickUntilMs = 0;
+      setMotors(gManualTargetL, gManualTargetR);
     }
   }
 
@@ -849,19 +898,46 @@ void loop() {
     else if (gObsHits >= 2) { safeStop(FAULT_OBSTACLE); }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
-      if (fabsf(err) < 2.0f) {
+      if (fabsf(err) <= TURN_TOL_DEG) {
         setMotors(0, 0);
-        gSegStartL = hal::readAtomicInt32(&gTicksL);
-        gSegStartR = hal::readAtomicInt32(&gTicksR);
-        resetStraightPid();
-        gState = NAV_MOVING;
+        gLastLPwm = 0; gLastRPwm = 0;
+        gTurnPulseActive = false;
+        if (gTurnSettleMs == 0) gTurnSettleMs = nowMs;
+        if (nowMs - gTurnSettleMs >= TURN_SETTLE_MS) {
+          gTurnSettleMs = 0;
+          gSegStartL = hal::readAtomicInt32(&gTicksL);
+          gSegStartR = hal::readAtomicInt32(&gTicksR);
+          resetStraightPid();
+          gMoveKickUntilMs = nowMs + KICK_MS;
+          gState = NAV_MOVING;
+        }
       } else {
-        int16_t p = (int16_t)(2.5f * err);
-        if (p > 160) p = 160; if (p < -160) p = -160;
-        if (p > 0 && p < MIN_PWM) p = MIN_PWM;
-        if (p < 0 && p > -MIN_PWM) p = -MIN_PWM;
-        gLastLPwm = -p; gLastRPwm = p;
-        setMotors(gLastLPwm, gLastRPwm);
+        gTurnSettleMs = 0;
+        int8_t dir = (err > 0.0f) ? 1 : -1;
+        float absErr = fabsf(err);
+        if (absErr > TURN_SLOW_DEG) {
+          // Far from target: smooth linear PWM scaled by TURN_SCALE
+          float frac = constrain((absErr - TURN_SLOW_DEG) / 68.0f, 0.0f, 1.0f);
+          int16_t maxScaled = (int16_t)constrain((float)MAX_PWM * TURN_SCALE, (float)TURN_MIN_PWM, (float)TURN_MAX_PWM);
+          int16_t p = (int16_t)(TURN_MIN_PWM + frac * (float)(maxScaled - TURN_MIN_PWM));
+          gLastLPwm = -dir * p; gLastRPwm = dir * p;
+          setMotors(gLastLPwm, gLastRPwm);
+          gTurnPulseActive = true;
+          gTurnPulseMs = nowMs;
+        } else {
+          // Near target: pulse-and-coast (no bang-bang wobble across deadband!)
+          uint32_t waitMs = gTurnPulseActive ? TURN_PULSE_ON_MS : TURN_PULSE_OFF_MS;
+          if (nowMs - gTurnPulseMs >= waitMs) {
+            gTurnPulseActive = !gTurnPulseActive;
+            gTurnPulseMs = nowMs;
+          }
+          if (gTurnPulseActive) {
+            gLastLPwm = -dir * TURN_MIN_PWM; gLastRPwm = dir * TURN_MIN_PWM;
+          } else {
+            gLastLPwm = 0; gLastRPwm = 0;
+          }
+          setMotors(gLastLPwm, gLastRPwm);
+        }
       }
     } else if (gState == NAV_MOVING) {
       int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
@@ -886,8 +962,7 @@ void loop() {
       }
 #endif
       if (turnReady) {
-        Waypoint2D wp = gWaypoints[gWpIdx];
-        gPosX = wp.xCm; gPosY = wp.yCm;
+        // Keep continuous odometry pose (do not snap) so LIVE tracker shows real drift
         gWpIdx++;
         if (gWpIdx >= gNumWaypoints) { setMotors(0, 0); gLastLPwm = 0; gLastRPwm = 0; gArmed = false; gState = NAV_GOAL_REACHED; publishEvent("GOAL_REACHED", gActiveMissionId); }
         else { beginWp(gWpIdx); }
@@ -918,8 +993,8 @@ void loop() {
           uEnc = constrain(KP_ENC * errEnc + KI_ENC * gEncInt + KD_ENC * dEnc, -60.0f, 60.0f);
         }
 #endif
-        int16_t corr = (int16_t)constrain(uYaw + uEnc, -80.0f, 80.0f);
-        int16_t base = (MIN_PWM + MAX_PWM) / 2;
+        int16_t corr = (int16_t)constrain(uYaw + uEnc, -60.0f, 60.0f);
+        int16_t base = ((long)(nowMs - gMoveKickUntilMs) < 0) ? KICK_PWM : DRIVE_CRUISE_PWM;
         gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
         gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
         setMotors(gLastLPwm, gLastRPwm);

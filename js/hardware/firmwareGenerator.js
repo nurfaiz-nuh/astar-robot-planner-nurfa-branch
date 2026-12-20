@@ -117,8 +117,8 @@ namespace hal {
 #define HAS_MOTOR_STBY ${hasMotorStby ? 1 : 0}
 #define HAS_TRIPLE_ULTRASONIC ${hasTripleUs ? 1 : 0}
 #define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
-// Set to -1 if turning LEFT (A) decreases yawDeg (inverted GY-521 mounting)
-#define GYRO_Z_SIGN 1
+// Verified on robot: turning LEFT (CCW) gave CW on GY-521 mount -> inverted (-1)
+#define GYRO_Z_SIGN -1
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -144,7 +144,7 @@ const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 // --- PROVISIONAL ROBOT & SAFETY PARAMETERS ---
 // ENCODER MODE: Single-channel RISING ISR only (NOT quadrature A/B; direction not decoded).
 // PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
-const float WHEEL_R_CM    = ${params.rr}f;
+const float WHEEL_R_CM    = ${Number(params.rr).toFixed(2)}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
 const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
 const int16_t MIN_PWM     = ${safety.minPwm ?? 90};
@@ -532,8 +532,8 @@ function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planRe
 #define HAS_MOTOR_STBY ${hasMotorStby ? 1 : 0}
 #define HAS_TRIPLE_ULTRASONIC ${hasTripleUs ? 1 : 0}
 #define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
-// Set to -1 if turning LEFT (A) decreases yawDeg (inverted GY-521 mounting)
-#define GYRO_Z_SIGN 1
+// Verified on robot: turning LEFT (CCW) gave CW on GY-521 mount -> inverted (-1)
+#define GYRO_Z_SIGN -1
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -559,7 +559,7 @@ const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 // --- PROVISIONAL ROBOT & SAFETY PARAMETERS ---
 // ENCODER MODE: Single-channel RISING ISR only (NOT quadrature A/B; direction not decoded).
 // PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
-const float WHEEL_R_CM    = ${params.rr}f;
+const float WHEEL_R_CM    = ${Number(params.rr).toFixed(2)}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
 const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
 const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
@@ -581,17 +581,23 @@ const float KI_ENC = 0.05f;
 const float KD_ENC = 0.30f;
 
 // --- PIVOT TURN CONTROL (Linear scaling + pulse-and-coast near target to prevent overshoot/wobble) ---
-const float TURN_SCALE      = 0.65f;  // Linear turn PWM ratio relative to cruise PWM
+const int16_t  KICK_PWM         = 100;   // Breakaway pulse PWM to overcome static deadband
+const uint32_t KICK_MS          = 60UL;  // Breakaway pulse duration from standstill
+const int16_t  DRIVE_CRUISE_PWM = 85;    // Straight cruise PWM after kickstart (slow & safe)
+const float TURN_SCALE      = 0.50f;  // Linear turn PWM ratio relative to cruise PWM
 const float TURN_SLOW_DEG   = 22.0f;  // Enter pulse-and-coast braking zone below this error (deg)
 const float TURN_TOL_DEG    = 5.0f;   // Stop turning cleanly inside this tolerance (deg)
-const int16_t TURN_MIN_PWM  = 78;     // Minimum PWM to overcome L293D gearbox static friction
-const int16_t TURN_MAX_PWM  = 120;
-const uint32_t TURN_PULSE_ON_MS  = 45UL;
-const uint32_t TURN_PULSE_OFF_MS = 65UL;
+const int16_t TURN_MIN_PWM  = 75;     // Sustaining PWM after breakaway
+const int16_t TURN_MAX_PWM  = 98;
+const uint32_t TURN_PULSE_ON_MS  = 28UL;
+const uint32_t TURN_PULSE_OFF_MS = 70UL;
 const uint32_t TURN_SETTLE_MS    = 120UL;
 uint32_t gTurnPulseMs = 0;
 bool gTurnPulseActive = false;
 uint32_t gTurnSettleMs = 0;
+uint32_t gMoveKickUntilMs = 0;
+uint32_t gManualKickUntilMs = 0;
+int16_t  gManualTargetL = 0, gManualTargetR = 0;
 
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
 enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
@@ -1102,13 +1108,27 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     Serial.print(F(" R=")); Serial.print(gLastRPwm);
     Serial.print(F(" dur=")); Serial.println(durMs);
     if (gLastLPwm == 0 && gLastRPwm == 0) {
+      gManualTargetL = 0; gManualTargetR = 0;
+      gManualKickUntilMs = 0;
       setMotors(0, 0);
       gState = NAV_ARMED_IDLE;
       gManualUntilMs = 0;
     } else {
+      gManualTargetL = gLastLPwm;
+      gManualTargetR = gLastRPwm;
+      uint32_t nowK = millis();
+      // Breakaway kickstart at KICK_PWM when launching from rest below KICK_PWM
+      if ((abs(gManualTargetL) < KICK_PWM || abs(gManualTargetR) < KICK_PWM)) {
+        gManualKickUntilMs = nowK + KICK_MS;
+        int16_t kL = (gManualTargetL == 0) ? 0 : (gManualTargetL > 0 ? KICK_PWM : -KICK_PWM);
+        int16_t kR = (gManualTargetR == 0) ? 0 : (gManualTargetR > 0 ? KICK_PWM : -KICK_PWM);
+        setMotors(kL, kR);
+      } else {
+        gManualKickUntilMs = 0;
+        setMotors(gManualTargetL, gManualTargetR);
+      }
       gState = NAV_MANUAL;
-      gManualUntilMs = millis() + (uint32_t)durMs;
-      setMotors(gLastLPwm, gLastRPwm);
+      gManualUntilMs = nowK + (uint32_t)durMs;
     }
     publishAck(cmdId, cmd, true, "MANUAL_OK", "Manual drive active");
   } else if (strcmp(cmd, "MISSION_BEGIN") == 0) {
@@ -1362,7 +1382,13 @@ void loop() {
     } else if ((long)(nowMs - gManualUntilMs) >= 0) {
       setMotors(0, 0);
       gLastLPwm = 0; gLastRPwm = 0;
+      gManualTargetL = 0; gManualTargetR = 0;
+      gManualKickUntilMs = 0;
       gState = NAV_ARMED_IDLE;
+    } else if (gManualKickUntilMs > 0 && (long)(nowMs - gManualKickUntilMs) >= 0) {
+      // Kickstart finished: drop smoothly to user-requested PWM
+      gManualKickUntilMs = 0;
+      setMotors(gManualTargetL, gManualTargetR);
     }
   }
 
@@ -1383,6 +1409,7 @@ void loop() {
           gSegStartL = hal::readAtomicInt32(&gTicksL);
           gSegStartR = hal::readAtomicInt32(&gTicksR);
           resetStraightPid();
+          gMoveKickUntilMs = nowMs + KICK_MS;
           gState = NAV_MOVING;
         }
       } else {
@@ -1467,8 +1494,8 @@ void loop() {
           uEnc = constrain(KP_ENC * errEnc + KI_ENC * gEncInt + KD_ENC * dEnc, -60.0f, 60.0f);
         }
 #endif
-        int16_t corr = (int16_t)constrain(uYaw + uEnc, -80.0f, 80.0f);
-        int16_t base = (MIN_PWM + MAX_PWM) / 2;
+        int16_t corr = (int16_t)constrain(uYaw + uEnc, -60.0f, 60.0f);
+        int16_t base = ((long)(nowMs - gMoveKickUntilMs) < 0) ? KICK_PWM : DRIVE_CRUISE_PWM;
         gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
         gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
         setMotors(gLastLPwm, gLastRPwm);

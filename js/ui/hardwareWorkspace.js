@@ -445,10 +445,10 @@ export class HardwareWorkspaceController {
       const pwm = Number.isFinite(rawPwm) ? Math.min(255, Math.max(0, Math.round(rawPwm))) : 180;
       if (pwmEl) pwmEl.value = String(pwm);
       const map = {
-        w: { lPwm: pwm, rPwm: pwm, durationMs: 800 },
-        s: { lPwm: -pwm, rPwm: -pwm, durationMs: 800 },
-        a: { lPwm: -pwm, rPwm: pwm, durationMs: 800 },
-        d: { lPwm: pwm, rPwm: -pwm, durationMs: 800 },
+        w: { lPwm: pwm, rPwm: pwm, durationMs: 250 },
+        s: { lPwm: -pwm, rPwm: -pwm, durationMs: 250 },
+        a: { lPwm: -pwm, rPwm: pwm, durationMs: 250 },
+        d: { lPwm: pwm, rPwm: -pwm, durationMs: 250 },
         stop: { lPwm: 0, rPwm: 0, durationMs: 200 }
       };
       const args = map[dir];
