@@ -568,8 +568,9 @@ const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 const float WHEEL_R_CM    = ${Number(params.rr).toFixed(2)}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
 const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
+const float FRONT_TURN_CM = 14.0f;  // Primary front-wall trigger distance before turning (cm)
 const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
-const float SIDE_ASSIST_MAX_CM = 10.0f; // Max extra distance to wait for side opening (cm)
+const float SIDE_ASSIST_MAX_CM = 18.0f; // Max extra distance to wait for ultrasonic trigger (cm)
 const int16_t MIN_PWM     = ${safety.minPwm ?? 90};
 const int16_t MAX_PWM     = ${safety.maxPwm ?? 200};
 const uint32_t COMM_TO_MS = ${Math.max(5000, Number(safety.commTimeoutMs) || 5000)}UL;
@@ -776,6 +777,7 @@ void updateImu() {
 uint32_t gLastUsMs = 0;
 float gLeftCm = 999.0f, gFrontCm = 999.0f, gRightCm = 999.0f;
 uint8_t gObsHits = 0;
+uint8_t gFrontTurnHits = 0;
 uint8_t gUsSlot = 0;
 float readUltrasonicPin(uint8_t trigPin, uint8_t echoPin) {
   hal::writeDigital(trigPin, false); delayMicroseconds(2);
@@ -793,6 +795,7 @@ void updateUltrasonic(uint32_t nowMs) {
   } else if (gUsSlot == 1) {
     gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
     if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
+    if (gFrontCm > 0.5f && gFrontCm <= FRONT_TURN_CM) { if (gFrontTurnHits < 5) gFrontTurnHits++; } else { gFrontTurnHits = 0; }
   } else {
     gRightCm = readUltrasonicPin(PIN_US_R_TRIG, PIN_US_R_ECHO);
   }
@@ -802,6 +805,7 @@ void updateUltrasonic(uint32_t nowMs) {
   gLastUsMs = nowMs;
   gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
   if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
+  if (gFrontCm > 0.5f && gFrontCm <= FRONT_TURN_CM) { if (gFrontTurnHits < 5) gFrontTurnHits++; } else { gFrontTurnHits = 0; }
 #endif
 }
 
@@ -926,6 +930,7 @@ void beginWp(uint8_t idx) {
   gTurnStallMs = millis();
   gTurnBestErr = 180.0f;
   gTurnStallBoost = 0;
+  gFrontTurnHits = 0;
   gState = NAV_TURNING;
 }
 
@@ -1584,20 +1589,36 @@ void loop() {
       float tr = 0.5f * (float)(dL + dR) * CM_PER_TICK;
 #endif
 #endif
-      bool turnReady = (tr >= gSegDist);
+      bool turnReady = false;
+      bool hasNextWp = (gWpIdx + 1) < gNumWaypoints;
+      if (hasNextWp) {
+        // Ultrasonic-prioritized turn trigger: A* provides turn direction; sensors decide WHEN to turn.
+        bool frontWallClose = (gFrontTurnHits >= 2 && tr >= gSegDist * 0.35f);
+        if (frontWallClose) {
+          turnReady = true;
+        } else if (tr >= gSegDist && tr < (gSegDist + SIDE_ASSIST_MAX_CM)) {
+          // If a front wall is visibly ahead (<= 40 cm), hold straight until reaching corner distance (<= FRONT_TURN_CM + 4)
+          bool waitingForFrontWall = (gFrontCm > (FRONT_TURN_CM + 4.0f) && gFrontCm <= 40.0f);
+          if (!waitingForFrontWall) {
+            turnReady = true;
 #if HAS_TRIPLE_ULTRASONIC
-      if (turnReady && (gWpIdx + 1) < gNumWaypoints && tr < (gSegDist + SIDE_ASSIST_MAX_CM)) {
-        Waypoint2D curWp = gWaypoints[gWpIdx];
-        Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
-        float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
-        float dTurn = wrapDeg(nextYaw - gTargetYaw);
-        if (dTurn > 45.0f && gLeftCm < OPEN_SIDE_CM) {
-          turnReady = false; // Next turn is LEFT, wait briefly until left corridor opens
-        } else if (dTurn < -45.0f && gRightCm < OPEN_SIDE_CM) {
-          turnReady = false; // Next turn is RIGHT, wait briefly until right corridor opens
-        }
-      }
+            Waypoint2D curWp = gWaypoints[gWpIdx];
+            Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
+            float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
+            float dTurn = wrapDeg(nextYaw - gTargetYaw);
+            if (dTurn > 45.0f && gLeftCm < OPEN_SIDE_CM) {
+              turnReady = false; // Next turn is LEFT, wait until left corridor opens
+            } else if (dTurn < -45.0f && gRightCm < OPEN_SIDE_CM) {
+              turnReady = false; // Next turn is RIGHT, wait until right corridor opens
+            }
 #endif
+          }
+        } else if (tr >= (gSegDist + SIDE_ASSIST_MAX_CM)) {
+          turnReady = true; // Safety fallback if sensors timeout (e.g. angled wall reading 999 cm)
+        }
+      } else {
+        turnReady = (tr >= gSegDist); // Final segment: stop at Goal
+      }
       if (turnReady) {
         // Keep continuous odometry pose (do not snap) so LIVE tracker shows real drift
         gWpIdx++;
