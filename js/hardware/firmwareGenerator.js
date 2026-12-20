@@ -586,6 +586,9 @@ const float KD_YAW = 0.40f;  // Heading derivative damping
 const float KP_ENC = 2.5f;   // Dual-encoder sync gain (equalizes Left vs Right pulses)
 const float KI_ENC = 0.05f;
 const float KD_ENC = 0.30f;
+const float KP_WALL = 1.4f;  // Side ultrasonic wall-centering gain (prioritized over IMU inside corridors)
+const float WALL_MAX_CM = 42.0f;
+const float WALL_REPEL_CM = 16.0f;
 
 // --- PIVOT TURN CONTROL (Linear scaling + pulse-and-coast near target to prevent overshoot/wobble) ---
 const int16_t  KICK_PWM         = 100;   // Breakaway pulse PWM to overcome static deadband
@@ -1651,7 +1654,22 @@ void loop() {
           uEnc = constrain(KP_ENC * errEnc + KI_ENC * gEncInt + KD_ENC * dEnc, -60.0f, 60.0f);
         }
 #endif
-        int16_t corr = (int16_t)constrain(uYaw + uEnc, -60.0f, 60.0f);
+        // 3. Ultrasonic Wall-Centering (prioritized over IMU when side walls are visible)
+        float uWall = 0.0f;
+#if HAS_TRIPLE_ULTRASONIC
+        bool lValid = (gLeftCm > 1.0f && gLeftCm < WALL_MAX_CM);
+        bool rValid = (gRightCm > 1.0f && gRightCm < WALL_MAX_CM);
+        if (lValid && rValid) {
+          // Left farther than Right => closer to right wall => steer LEFT (+corr)
+          uWall = constrain(KP_WALL * (gLeftCm - gRightCm), -25.0f, 25.0f);
+        } else if (rValid && gRightCm < WALL_REPEL_CM) {
+          uWall = constrain(KP_WALL * 1.5f * (WALL_REPEL_CM - gRightCm), 0.0f, 25.0f);
+        } else if (lValid && gLeftCm < WALL_REPEL_CM) {
+          uWall = -constrain(KP_WALL * 1.5f * (WALL_REPEL_CM - gLeftCm), 0.0f, 25.0f);
+        }
+#endif
+        float yawBlend = (uWall != 0.0f) ? (0.45f * uYaw) : uYaw;
+        int16_t corr = (int16_t)constrain(uWall + yawBlend + uEnc, -60.0f, 60.0f);
         int16_t base = ((long)(nowMs - gMoveKickUntilMs) < 0) ? gKickPwm : gCruisePwm;
         gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
         gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
