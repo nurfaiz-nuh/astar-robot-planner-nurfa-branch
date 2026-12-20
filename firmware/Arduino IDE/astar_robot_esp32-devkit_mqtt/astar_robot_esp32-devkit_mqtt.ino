@@ -65,7 +65,8 @@ const int8_t  PIN_I2C_SCL = 22;
 // PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
 const float WHEEL_R_CM    = 3.00f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / 20.0f;
-const float STOP_OBS_CM   = 16.0f;
+const float STOP_OBS_CM_DEFAULT = 16.0f;
+float gStopObsCm = STOP_OBS_CM_DEFAULT; // Live-tunable via MQTT SET_OBSTACLE_STOP
 const float FRONT_TURN_CM = 14.0f;  // Primary front-wall trigger distance before turning (cm)
 const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
 const float SIDE_ASSIST_MAX_CM = 18.0f; // Max extra distance to wait for ultrasonic trigger (cm)
@@ -357,7 +358,7 @@ void updateFrontObstacleCounters() {
   // Safety uses the latest raw echo, not the median-filtered navigation range.
   // This keeps filtering latency out of the emergency stop/reverse decision.
   if (!gFrontRange.valid) return; // Unknown echo is not proof of a clear path.
-  if (gFrontRange.rawCm <= STOP_OBS_CM) {
+  if (gFrontRange.rawCm <= gStopObsCm) {
     // One valid front return inside the safety envelope is enough to brake
     // and enter reverse; do not wait for another round-robin sensor cycle.
     gObsHits = 5;
@@ -769,6 +770,21 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     snprintf(spdMsg, sizeof(spdMsg), "Straight speed set to %.1f cm/s", gStraightCmPerSec);
     Serial.println(spdMsg);
     publishAck(cmdId, cmd, true, "SPEED_OK", spdMsg);
+  } else if (strcmp(cmd, "SET_OBSTACLE_STOP") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before changing ultrasonic halt distance");
+      return;
+    }
+    float stopCm = 0.0f;
+    if (!extractJsonFloat(msg, "stopCm", stopCm) || !isfinite(stopCm) || stopCm < 5.0f || stopCm > 50.0f) {
+      publishAck(cmdId, cmd, false, "INVALID_OBSTACLE_STOP", "stopCm must be in [5, 50]");
+      return;
+    }
+    gStopObsCm = stopCm;
+    char stopMsg[72];
+    snprintf(stopMsg, sizeof(stopMsg), "Front ultrasonic halt distance set to %.1f cm", gStopObsCm);
+    Serial.println(stopMsg);
+    publishAck(cmdId, cmd, true, "OBSTACLE_STOP_OK", stopMsg);
   } else if (strcmp(cmd, "SET_TUNING") == 0) {
     if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
       publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before updating motor tuning");
@@ -1394,16 +1410,16 @@ void loop() {
     int32_t encR = hal::readAtomicInt32(&gTicksR);
 #if HAS_TRIPLE_ULTRASONIC
     snprintf(tel, sizeof(tel),
-             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"leftCm\":%.1f,\"frontCm\":%.1f,\"rightCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
+             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"leftCm\":%.1f,\"frontCm\":%.1f,\"obstacleStopCm\":%.1f,\"rightCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
-             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gStopObsCm, gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #else
     snprintf(tel, sizeof(tel),
-             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"frontCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
+             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"frontCm\":%.1f,\"obstacleStopCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
-             gPosX, gPosY, gYawDeg, gFrontCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gPosX, gPosY, gYawDeg, gFrontCm, gStopObsCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #endif

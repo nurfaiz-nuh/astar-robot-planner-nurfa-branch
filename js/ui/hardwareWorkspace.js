@@ -451,6 +451,25 @@ export class HardwareWorkspaceController {
       }
     });
 
+    $('btn-hw-set-obstacle-stop')?.addEventListener('click', async () => {
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter) return;
+      const el = $('hw-obstacle-stop-cm');
+      const raw = el && el.value !== '' ? Number(el.value) : NaN;
+      if (!Number.isFinite(raw) || raw < 5 || raw > 50) {
+        showToast(this.toastRegion, { message: 'Jarak halt harus berada dalam rentang 5–50 cm.', tone: 'error' });
+        return;
+      }
+      const stopCm = Math.round(raw);
+      if (el) el.value = String(stopCm);
+      const res = await adapter.sendCommand('SET_OBSTACLE_STOP', { stopCm });
+      if (res && !res.ok) {
+        showToast(this.toastRegion, { message: `Pengaturan jarak halt gagal: ${res.error}`, tone: 'error' });
+      } else {
+        showToast(this.toastRegion, { message: `Jarak halt ultrasonik depan diterapkan: ${stopCm} cm.`, tone: 'success' });
+      }
+    });
+
     $('btn-hw-set-tuning')?.addEventListener('click', async () => {
       const adapter = this.#getActiveMqttAdapter();
       if (!adapter) return;
@@ -1043,6 +1062,7 @@ export class HardwareWorkspaceController {
       };
       if (!evt.connected) {
         this.latestTelemetry = null;
+        this._lastDeviceObstacleStopCm = null;
       }
       this.#appendConsole(`[MQTT] ${evt.message || (evt.connected ? 'Connected' : 'Disconnected')}`, 'sys');
     } else if (evt.type === 'tx') {
@@ -1074,6 +1094,11 @@ export class HardwareWorkspaceController {
           this._prevEncSample = { tMs: nextTel.tMs, encL: nextTel.encLeftTicks, encR: nextTel.encRightTicks };
         }
         this.latestTelemetry = nextTel;
+        if (Number.isFinite(nextTel.obstacleStopCm) && nextTel.obstacleStopCm !== this._lastDeviceObstacleStopCm) {
+          this._lastDeviceObstacleStopCm = nextTel.obstacleStopCm;
+          const obstacleInput = $('hw-obstacle-stop-cm');
+          if (obstacleInput) obstacleInput.value = String(Math.round(nextTel.obstacleStopCm));
+        }
         this._recordManualSample?.(nextTel);
         // Log telemetry every 10th frame (~2.5s) so TX/ACK/STATUS/EVENT lines stay visible
         this.mqttTelLogCount = (this.mqttTelLogCount + 1) % 10;
@@ -1310,6 +1335,7 @@ export class HardwareWorkspaceController {
     if ($('btn-hw-reset-enc')) $('btn-hw-reset-enc').disabled = !g.canCalibrateImu;
     if ($('btn-hw-set-speed')) $('btn-hw-set-speed').disabled = !g.canCalibrateImu;
     if ($('btn-hw-set-tuning')) $('btn-hw-set-tuning').disabled = !g.canCalibrateImu;
+    if ($('btn-hw-set-obstacle-stop')) $('btn-hw-set-obstacle-stop').disabled = !g.canCalibrateImu;
 
     for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
       const el = $(id);

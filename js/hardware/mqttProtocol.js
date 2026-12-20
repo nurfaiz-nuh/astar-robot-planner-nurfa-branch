@@ -36,6 +36,7 @@ export const MQTT_COMMANDS = Object.freeze([
   'CALIBRATE_IMU',
   'RESET_ENC',
   'SET_SPEED',
+  'SET_OBSTACLE_STOP',
   'SET_TUNING',
   'SET_POSE',
   'QUEUE_POSE_CORRECTION',
@@ -183,6 +184,11 @@ export function validateCommandArgs(cmd, args = {}) {
     const val = Number(args.cmPerSec);
     if (!Number.isFinite(val) || val < 5 || val > 120) {
       return { ok: false, error: 'SET_SPEED requires finite args.cmPerSec in [5, 120].' };
+    }
+  } else if (cmd === 'SET_OBSTACLE_STOP') {
+    const stopCm = Number(args.stopCm);
+    if (!Number.isFinite(stopCm) || stopCm < 5 || stopCm > 50) {
+      return { ok: false, error: 'SET_OBSTACLE_STOP requires finite args.stopCm in [5, 50].' };
     }
   } else if (cmd === 'SET_TUNING') {
     for (const k of ['kickPwm', 'cruisePwm', 'turnMinPwm', 'turnMaxPwm']) {
@@ -390,6 +396,7 @@ export function parseMqttTelemetry(rawPayload, defaultSource = 'mqtt_hardware') 
         yawDeg,
         leftCm: Number.isFinite(Number(obj.leftCm)) ? Number(obj.leftCm) : null,
         frontCm: Number.isFinite(Number(obj.frontCm)) ? Number(obj.frontCm) : null,
+        obstacleStopCm: Number.isFinite(Number(obj.obstacleStopCm)) ? Number(obj.obstacleStopCm) : null,
         rightCm: Number.isFinite(Number(obj.rightCm)) ? Number(obj.rightCm) : null,
         lPwm: Number.isFinite(Number(obj.lPwm)) ? Number(obj.lPwm) : 0,
         rPwm: Number.isFinite(Number(obj.rPwm)) ? Number(obj.rPwm) : 0,

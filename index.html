@@ -825,6 +825,14 @@
                 </label>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-speed" disabled title="Kirim nilai STRAIGHT_CM_PER_SEC baru ke ESP32 tanpa flash ulang">Set Skala</button>
               </div>
+              <div class="action-row" style="margin-top: var(--space-3); gap: var(--space-3); flex-wrap: wrap;">
+                <label class="inline-control" for="hw-obstacle-stop-cm" title="Jarak sensor ultrasonik depan untuk memicu pengereman dan manuver reverse. Berlaku saat robot diam.">
+                  <span>Ultrasonic Halt (cm)</span>
+                  <input type="number" id="hw-obstacle-stop-cm" class="text-input mono" value="16" min="5" max="50" step="1" inputmode="numeric" aria-label="Jarak pemicu halt ultrasonik depan, 5 sampai 50 sentimeter" style="width: 78px;">
+                </label>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-obstacle-stop" disabled title="Terapkan jarak halt ultrasonik ke ESP32 tanpa flash ulang; robot harus diam">Terapkan Jarak Halt</button>
+                <span class="panel-subtitle">Rentang 5–50 cm · default 16 cm · runtime (reset ke default saat ESP32 reboot)</span>
+              </div>
               <div id="monitor-safety-reason" class="panel-subtitle" role="status" aria-live="polite" style="margin-top: var(--space-2);">
                 Hubungkan perangkat dan pastikan telemetry aktif (fresh) sebelum mengaktifkan ARM atau GO.
               </div>

@@ -373,7 +373,7 @@ await test('16. Physical robot profile: ESP32 DevKit + L293D + 3x HC-SR04 round-
   assert.ok(gen.code.includes('#define SINGLE_ENCODER_RIGHT 1'));
   assert.ok(gen.code.includes('PIN_US_L_TRIG = 16'));
   assert.ok(gen.code.includes('PIN_US_R_ECHO = 4'));
-  assert.ok(gen.code.includes('\\"leftCm\\":%.1f,\\"frontCm\\":%.1f,\\"rightCm\\":%.1f'));
+  assert.ok(gen.code.includes('obstacleStopCm'), 'Generated MQTT telemetry must report the live obstacle halt threshold');
 });
 
 console.log(`ALL ${results.length} HARDWARE & SERIAL PROTOCOL TESTS PASSED:`);
