@@ -597,6 +597,12 @@ const float TURN_SLOW_DEG   = 22.0f;  // Enter pulse-and-coast braking zone belo
 const float TURN_TOL_DEG    = 5.0f;   // Stop turning cleanly inside this tolerance (deg)
 const int16_t TURN_MIN_PWM  = 75;     // Sustaining PWM after breakaway
 const int16_t TURN_MAX_PWM  = 98;
+// Runtime motor & turn tuning (live-tunable via MQTT SET_TUNING without re-flashing)
+int16_t gKickPwm    = KICK_PWM;
+int16_t gCruisePwm  = DRIVE_CRUISE_PWM;
+float   gTurnScale  = TURN_SCALE;
+int16_t gTurnMinPwm = TURN_MIN_PWM;
+int16_t gTurnMaxPwm = TURN_MAX_PWM;
 const uint32_t TURN_PULSE_ON_MS  = 28UL;
 const uint32_t TURN_PULSE_OFF_MS = 70UL;
 const uint32_t TURN_SETTLE_MS    = 120UL;
@@ -1137,6 +1143,33 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     snprintf(spdMsg, sizeof(spdMsg), "Straight speed set to %.1f cm/s", gStraightCmPerSec);
     Serial.println(spdMsg);
     publishAck(cmdId, cmd, true, "SPEED_OK", spdMsg);
+  } else if (strcmp(cmd, "SET_TUNING") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before updating motor tuning");
+      return;
+    }
+    long k = 0, cr = 0, tMin = 0, tMax = 0;
+    float tSc = 0.0f;
+    if (!extractJsonLong(msg, "kickPwm", k) || !extractJsonLong(msg, "cruisePwm", cr) ||
+        !extractJsonFloat(msg, "turnScale", tSc) || !extractJsonLong(msg, "turnMinPwm", tMin) ||
+        !extractJsonLong(msg, "turnMaxPwm", tMax)) {
+      publishAck(cmdId, cmd, false, "MISSING_ARGUMENTS", "Missing tuning fields");
+      return;
+    }
+    if (k < 0 || k > 255 || cr < 0 || cr > 255 || tMin < 0 || tMin > 255 || tMax < 0 || tMax > 255 || tMax < tMin ||
+        !isfinite(tSc) || tSc < 0.1f || tSc > 1.5f) {
+      publishAck(cmdId, cmd, false, "INVALID_TUNING", "Tuning values out of range");
+      return;
+    }
+    gKickPwm = (int16_t)k;
+    gCruisePwm = (int16_t)cr;
+    gTurnScale = tSc;
+    gTurnMinPwm = (int16_t)tMin;
+    gTurnMaxPwm = (int16_t)tMax;
+    char tMsg[80];
+    snprintf(tMsg, sizeof(tMsg), "kick=%d cruise=%d scale=%.2f turn=%d-%d", gKickPwm, gCruisePwm, gTurnScale, gTurnMinPwm, gTurnMaxPwm);
+    Serial.println(tMsg);
+    publishAck(cmdId, cmd, true, "TUNING_OK", tMsg);
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
       publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
@@ -1165,11 +1198,11 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       gManualTargetL = gLastLPwm;
       gManualTargetR = gLastRPwm;
       uint32_t nowK = millis();
-      // Breakaway kickstart at KICK_PWM when launching from rest below KICK_PWM
-      if ((abs(gManualTargetL) < KICK_PWM || abs(gManualTargetR) < KICK_PWM)) {
+      // Breakaway kickstart at gKickPwm when launching from rest below gKickPwm
+      if ((abs(gManualTargetL) < gKickPwm || abs(gManualTargetR) < gKickPwm)) {
         gManualKickUntilMs = nowK + KICK_MS;
-        int16_t kL = (gManualTargetL == 0) ? 0 : (gManualTargetL > 0 ? KICK_PWM : -KICK_PWM);
-        int16_t kR = (gManualTargetR == 0) ? 0 : (gManualTargetR > 0 ? KICK_PWM : -KICK_PWM);
+        int16_t kL = (gManualTargetL == 0) ? 0 : (gManualTargetL > 0 ? gKickPwm : -gKickPwm);
+        int16_t kR = (gManualTargetR == 0) ? 0 : (gManualTargetR > 0 ? gKickPwm : -gKickPwm);
         setMotors(kL, kR);
       } else {
         gManualKickUntilMs = 0;
@@ -1466,10 +1499,10 @@ void loop() {
         int8_t dir = (err > 0.0f) ? 1 : -1;
         float absErr = fabsf(err);
         if (absErr > TURN_SLOW_DEG) {
-          // Far from target: smooth linear PWM scaled by TURN_SCALE
+          // Far from target: smooth linear PWM scaled by gTurnScale
           float frac = constrain((absErr - TURN_SLOW_DEG) / 68.0f, 0.0f, 1.0f);
-          int16_t maxScaled = (int16_t)constrain((float)MAX_PWM * TURN_SCALE, (float)TURN_MIN_PWM, (float)TURN_MAX_PWM);
-          int16_t p = (int16_t)(TURN_MIN_PWM + frac * (float)(maxScaled - TURN_MIN_PWM));
+          int16_t maxScaled = (int16_t)constrain((float)MAX_PWM * gTurnScale, (float)gTurnMinPwm, (float)gTurnMaxPwm);
+          int16_t p = (int16_t)(gTurnMinPwm + frac * (float)(maxScaled - gTurnMinPwm));
           gLastLPwm = -dir * p; gLastRPwm = dir * p;
           setMotors(gLastLPwm, gLastRPwm);
           gTurnPulseActive = true;
@@ -1482,7 +1515,7 @@ void loop() {
             gTurnPulseMs = nowMs;
           }
           if (gTurnPulseActive) {
-            gLastLPwm = -dir * TURN_MIN_PWM; gLastRPwm = dir * TURN_MIN_PWM;
+            gLastLPwm = -dir * gTurnMinPwm; gLastRPwm = dir * gTurnMinPwm;
           } else {
             gLastLPwm = 0; gLastRPwm = 0;
           }
@@ -1548,7 +1581,7 @@ void loop() {
         }
 #endif
         int16_t corr = (int16_t)constrain(uYaw + uEnc, -60.0f, 60.0f);
-        int16_t base = ((long)(nowMs - gMoveKickUntilMs) < 0) ? KICK_PWM : DRIVE_CRUISE_PWM;
+        int16_t base = ((long)(nowMs - gMoveKickUntilMs) < 0) ? gKickPwm : gCruisePwm;
         gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
         gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
         setMotors(gLastLPwm, gLastRPwm);

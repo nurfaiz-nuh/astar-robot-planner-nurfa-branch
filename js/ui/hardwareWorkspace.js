@@ -451,6 +451,33 @@ export class HardwareWorkspaceController {
       }
     });
 
+    $('btn-hw-set-tuning')?.addEventListener('click', async () => {
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter) return;
+      const readInt = (id, fallback) => {
+        const el = $(id);
+        const raw = el && el.value !== '' ? Number(el.value) : NaN;
+        const v = Number.isFinite(raw) ? Math.min(255, Math.max(0, Math.round(raw))) : fallback;
+        if (el) el.value = String(v);
+        return v;
+      };
+      const kickPwm = readInt('tune-kick-pwm', 100);
+      const cruisePwm = readInt('tune-cruise-pwm', 85);
+      const turnMinPwm = readInt('tune-turn-min', 75);
+      const turnMaxPwm = Math.max(turnMinPwm, readInt('tune-turn-max', 98));
+      if ($('tune-turn-max')) $('tune-turn-max').value = String(turnMaxPwm);
+      const scEl = $('tune-turn-scale');
+      const rawSc = scEl && scEl.value !== '' ? Number(scEl.value) : NaN;
+      const turnScale = Number.isFinite(rawSc) ? Math.min(1.5, Math.max(0.1, Number(rawSc.toFixed(2)))) : 0.5;
+      if (scEl) scEl.value = turnScale.toFixed(2);
+      const res = await adapter.sendCommand('SET_TUNING', { kickPwm, cruisePwm, turnScale, turnMinPwm, turnMaxPwm });
+      if (res && !res.ok) {
+        showToast(this.toastRegion, { message: `Terapkan Tuning gagal: ${res.error}`, tone: 'error' });
+      } else {
+        showToast(this.toastRegion, { message: `Tuning diterapkan (kick=${kickPwm}, cruise=${cruisePwm}, turn=${turnMinPwm}-${turnMaxPwm}).`, tone: 'success' });
+      }
+    });
+
     // Manual WASD drive test controls (MQTT mode only, requires ARMED + Fresh telemetry)
     let wasdHoldTimer = null;
     let wasdHoldDir = null;
@@ -1282,6 +1309,7 @@ export class HardwareWorkspaceController {
     if ($('btn-hw-cal-imu')) $('btn-hw-cal-imu').disabled = !g.canCalibrateImu;
     if ($('btn-hw-reset-enc')) $('btn-hw-reset-enc').disabled = !g.canCalibrateImu;
     if ($('btn-hw-set-speed')) $('btn-hw-set-speed').disabled = !g.canCalibrateImu;
+    if ($('btn-hw-set-tuning')) $('btn-hw-set-tuning').disabled = !g.canCalibrateImu;
 
     for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
       const el = $(id);

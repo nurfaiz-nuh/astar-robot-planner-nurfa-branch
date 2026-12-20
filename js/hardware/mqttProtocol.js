@@ -36,6 +36,7 @@ export const MQTT_COMMANDS = Object.freeze([
   'CALIBRATE_IMU',
   'RESET_ENC',
   'SET_SPEED',
+  'SET_TUNING',
   'MANUAL',
   'MISSION_BEGIN',
   'MISSION_CHUNK',
@@ -180,6 +181,20 @@ export function validateCommandArgs(cmd, args = {}) {
     const val = Number(args.cmPerSec);
     if (!Number.isFinite(val) || val < 5 || val > 120) {
       return { ok: false, error: 'SET_SPEED requires finite args.cmPerSec in [5, 120].' };
+    }
+  } else if (cmd === 'SET_TUNING') {
+    for (const k of ['kickPwm', 'cruisePwm', 'turnMinPwm', 'turnMaxPwm']) {
+      const v = Number(args[k]);
+      if (!Number.isInteger(v) || v < 0 || v > 255) {
+        return { ok: false, error: `SET_TUNING requires integer args.${k} in [0, 255].` };
+      }
+    }
+    if (Number(args.turnMaxPwm) < Number(args.turnMinPwm)) {
+      return { ok: false, error: 'SET_TUNING requires turnMaxPwm >= turnMinPwm.' };
+    }
+    const ts = Number(args.turnScale);
+    if (!Number.isFinite(ts) || ts < 0.1 || ts > 1.5) {
+      return { ok: false, error: 'SET_TUNING requires finite args.turnScale in [0.1, 1.5].' };
     }
   } else if (cmd === 'MANUAL') {
     if (!Number.isInteger(args.lPwm) || args.lPwm < -255 || args.lPwm > 255) {
