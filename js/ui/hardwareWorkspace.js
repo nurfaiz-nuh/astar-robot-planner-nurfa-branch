@@ -456,11 +456,11 @@ export class HardwareWorkspaceController {
       if (!adapter) return;
       const el = $('hw-obstacle-stop-cm');
       const raw = el && el.value !== '' ? Number(el.value) : NaN;
-      if (!Number.isFinite(raw) || raw < 5 || raw > 50) {
-        showToast(this.toastRegion, { message: 'Jarak halt harus berada dalam rentang 5–50 cm.', tone: 'error' });
+      if (!Number.isFinite(raw) || raw < 1 || raw > 50) {
+        showToast(this.toastRegion, { message: 'Jarak halt harus berada dalam rentang 1–50 cm.', tone: 'error' });
         return;
       }
-      const stopCm = Math.round(raw);
+      const stopCm = Number(raw.toFixed(1));
       if (el) el.value = String(stopCm);
       const res = await adapter.sendCommand('SET_OBSTACLE_STOP', { stopCm });
       if (res && !res.ok) {
@@ -479,7 +479,7 @@ export class HardwareWorkspaceController {
         showToast(this.toastRegion, { message: 'Jarak pemicu reverse harus berada dalam rentang 1–30 cm.', tone: 'error' });
         return;
       }
-      const backupCm = Math.round(raw);
+      const backupCm = Number(raw.toFixed(1));
       if (el) el.value = String(backupCm);
       const res = await adapter.sendCommand('SET_BACKUP_TRIGGER', { backupCm });
       if (res && !res.ok) {
@@ -1116,16 +1116,16 @@ export class HardwareWorkspaceController {
         if (Number.isFinite(nextTel.obstacleStopCm) && nextTel.obstacleStopCm !== this._lastDeviceObstacleStopCm) {
           this._lastDeviceObstacleStopCm = nextTel.obstacleStopCm;
           const obstacleInput = $('hw-obstacle-stop-cm');
-          if (obstacleInput) obstacleInput.value = String(Math.round(nextTel.obstacleStopCm));
+          if (obstacleInput) obstacleInput.value = String(Number(nextTel.obstacleStopCm.toFixed(1)));
         }
         if (Number.isFinite(nextTel.obstacleBackupTriggerCm)) {
           const backupInput = $('hw-backup-trigger-cm');
-          if (backupInput) backupInput.value = String(Math.round(nextTel.obstacleBackupTriggerCm));
+          if (backupInput) backupInput.value = String(Number(nextTel.obstacleBackupTriggerCm.toFixed(1)));
         }
         if ($('state-stage')) {
           $('state-stage').textContent = Number.isFinite(nextTel.stageCount) && nextTel.stageCount > 0
             ? (Number.isFinite(nextTel.stageIndex) && nextTel.stageIndex >= 1
-              ? `STAGE ${nextTel.stageIndex}/${nextTel.stageCount}`
+              ? `STAGE ${nextTel.stageIndex}/${nextTel.stageCount}${nextTel.postBackupProbe ? ' · RECOVERY PROBE' : ''}`
               : `${nextTel.stageCount} STAGES READY`)
             : '—';
         }

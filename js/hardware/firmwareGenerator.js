@@ -631,6 +631,7 @@ const uint32_t BACKUP_STOP_MS  = 120UL; // Confirm motor stop before reversing
 const uint32_t BACKUP_KICK_MS  = 90UL;  // Reverse breakaway pulse after the stop interval
 const float BACKUP_MIN_DISTANCE_CM = 2.0f;
 const float BACKUP_MAX_DISTANCE_CM = 18.0f; // Allow clearance even when the bumper begins almost against the wall
+const float POST_BACKUP_PROBE_CM = 2.5f; // Short forward check after reverse clearance
 const uint8_t BACKUP_CLEAR_HITS_REQUIRED = 2;
 const uint32_t BACKUP_MAX_MS   = 1600UL; // Time guard if odometry or range confirmation stalls
 const float    FINAL_BRAKE_DISTANCE_CM = 10.0f;
@@ -932,6 +933,7 @@ float gPoseCorrectionDx = 0.0f, gPoseCorrectionDy = 0.0f;
 uint8_t gWpIdx = 0;
 uint8_t gStageIndex = 0;
 bool gStageAdvancePending = false;
+bool gPostBackupProbe = false; // True while checking clearance after a reverse recovery.
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 float gMoveDistanceCm = 0.0f; // Time-based distance integrated using commanded motor PWM
 float gBackupDistanceCm = 0.0f; // Reverse travel estimate, reset for every backup maneuver
@@ -1232,7 +1234,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       gPosX = START_X_CM; gPosY = START_Y_CM;
       gOdoPrevL = hal::readAtomicInt32(&gTicksL);
       gOdoPrevR = hal::readAtomicInt32(&gTicksR);
-      gWpIdx = 0; gStageIndex = 1; gStageAdvancePending = false;
+      gWpIdx = 0; gStageIndex = 1; gStageAdvancePending = false; gPostBackupProbe = false;
       gObsHits = 0; gBackupHits = 0; gFrontTurnHits = 0; gBackupClearHits = 0;
       beginWp(0);
       publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started");
@@ -1290,8 +1292,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       return;
     }
     float stopCm = 0.0f;
-    if (!extractJsonFloat(msg, "stopCm", stopCm) || !isfinite(stopCm) || stopCm < 5.0f || stopCm > 50.0f) {
-      publishAck(cmdId, cmd, false, "INVALID_OBSTACLE_STOP", "stopCm must be in [5, 50]");
+    if (!extractJsonFloat(msg, "stopCm", stopCm) || !isfinite(stopCm) || stopCm < 1.0f || stopCm > 50.0f) {
+      publishAck(cmdId, cmd, false, "INVALID_OBSTACLE_STOP", "stopCm must be in [1, 50]");
       return;
     }
     gStopObsCm = stopCm;
@@ -1709,12 +1711,24 @@ void loop() {
         gBackupHits = 0;
         gFrontTurnHits = 0;
         gBackupClearHits = 0;
-        gWpIdx++;
-        if (gWpIdx < gNumWaypoints) {
-          gStageAdvancePending = true;
-          publishEvent("FRONT_WALL_CLEAR", gActiveMissionId);
-          // beginWp computes the next heading; the IMU closes the turn loop.
-          beginWp(gWpIdx);
+        if ((gWpIdx + 1) < gNumWaypoints) {
+          // Reverse is a recovery action, not stage completion. Recheck the
+          // front range and creep forward briefly before starting the planned turn.
+          gPostBackupProbe = true;
+          gStageAdvancePending = false;
+          gSegDist = POST_BACKUP_PROBE_CM;
+          gTargetYaw = gYawDeg;
+          gSegStartL = hal::readAtomicInt32(&gTicksL);
+          gSegStartR = hal::readAtomicInt32(&gTicksR);
+          resetStraightPid();
+          gMoveDistanceCm = 0.0f;
+          gMoveStartMs = nowMs;
+          gMoveKickUntilMs = nowMs + KICK_MS;
+          gLastLPwm = 0; gLastRPwm = 0;
+          setMotors(0, 0);
+          gState = NAV_MOVING;
+          publishEvent("BACKUP_RECHECK", gActiveMissionId);
+          publishEvent("POST_BACKUP_PROBE", gActiveMissionId);
         } else {
           safeStop(FAULT_OBSTACLE);
         }
@@ -1861,7 +1875,11 @@ void loop() {
 #endif
       bool turnReady = false;
       bool hasNextWp = (gWpIdx + 1) < gNumWaypoints;
-      if (hasNextWp) {
+      if (gPostBackupProbe) {
+        // The short forward probe must retain a fresh, non-triggering front reading.
+        bool probeFrontFresh = ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs);
+        turnReady = probeFrontFresh && gFrontRange.rawCm > gBackupTriggerCm && tr >= POST_BACKUP_PROBE_CM;
+      } else if (hasNextWp) {
         // Keep approaching a detected front wall until the independent reverse trigger.
         bool frontRangeFresh = ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs);
         bool waitingForFrontWall = frontRangeFresh && gFrontRange.rawCm > gBackupTriggerCm && gFrontRange.rawCm <= 40.0f;
@@ -1890,6 +1908,8 @@ void loop() {
         turnReady = (tr >= gSegDist); // Final segment: stop at Goal
       }
       if (turnReady) {
+        // A completed recovery probe now hands control to the next planned turn.
+        gPostBackupProbe = false;
         // Keep continuous odometry pose (do not snap) so LIVE tracker shows real drift
         gWpIdx++;
         if (gWpIdx >= gNumWaypoints) { gStageIndex = gNumWaypoints; gStageAdvancePending = false; setMotors(0, 0); gLastLPwm = 0; gLastRPwm = 0; gArmed = false; gState = NAV_GOAL_REACHED; publishEvent("GOAL_REACHED", gActiveMissionId); }
@@ -1940,9 +1960,16 @@ void loop() {
             gFrontRange.rawCm <= gStopObsCm) {
           base = min((int)base, (int)FINAL_APPROACH_MIN_PWM);
         }
-        gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
-        gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
-        setMotors(gLastLPwm, gLastRPwm);
+        if (gPostBackupProbe) base = min((int)base, 110); // Slow, monitored forward recheck.
+        if (gPostBackupProbe &&
+            !ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs)) {
+          gLastLPwm = 0; gLastRPwm = 0;
+          setMotors(0, 0);
+        } else {
+          gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
+          gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
+          setMotors(gLastLPwm, gLastRPwm);
+        }
       }
     }
   }
@@ -1954,16 +1981,16 @@ void loop() {
     int32_t encR = hal::readAtomicInt32(&gTicksR);
 #if HAS_TRIPLE_ULTRASONIC
     snprintf(tel, sizeof(tel),
-             "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"leftCm\\":%.1f,\\"frontCm\\":%.1f,\\"obstacleStopCm\\":%.1f,\\"obstacleBackupTriggerCm\\":%.1f,\\"stageIndex\\":%u,\\"stageCount\\":%u,\\"rightCm\\":%.1f,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
+             "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"leftCm\\":%.1f,\\"frontCm\\":%.1f,\\"obstacleStopCm\\":%.1f,\\"obstacleBackupTriggerCm\\":%.1f,\\"stageIndex\\":%u,\\"stageCount\\":%u,\\"postBackupProbe\\":%s,\\"rightCm\\":%.1f,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
-             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gStopObsCm, gBackupTriggerCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gStopObsCm, gBackupTriggerCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #else
     snprintf(tel, sizeof(tel),
-             "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"frontCm\\":%.1f,\\"obstacleStopCm\\":%.1f,\\"obstacleBackupTriggerCm\\":%.1f,\\"stageIndex\\":%u,\\"stageCount\\":%u,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
+             "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"frontCm\\":%.1f,\\"obstacleStopCm\\":%.1f,\\"obstacleBackupTriggerCm\\":%.1f,\\"stageIndex\\":%u,\\"stageCount\\":%u,\\"postBackupProbe\\":%s,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
-             gPosX, gPosY, gYawDeg, gFrontCm, gStopObsCm, gBackupTriggerCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gPosX, gPosY, gYawDeg, gFrontCm, gStopObsCm, gBackupTriggerCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #endif

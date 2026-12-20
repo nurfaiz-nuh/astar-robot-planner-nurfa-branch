@@ -870,6 +870,7 @@ export class MockMqttTransport extends BaseTransportAdapter {
       obstacleBackupTriggerCm: 5.0,
       stageIndex: 0,
       stageCount: 0,
+      postBackupProbe: false,
       rightCm: 41.0,
       lPwm: 0,
       rPwm: 0,
@@ -1078,8 +1079,8 @@ export class MockMqttTransport extends BaseTransportAdapter {
         return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before changing the ultrasonic halt distance.') };
       }
       const stopCm = Number(args?.stopCm);
-      if (!Number.isFinite(stopCm) || stopCm < 5 || stopCm > 50) {
-        return { ok: false, error: 'INVALID_OBSTACLE_STOP', ack: this.#emitAck(cmdId, cmd, false, 'INVALID_OBSTACLE_STOP', 'stopCm must be in [5, 50].') };
+      if (!Number.isFinite(stopCm) || stopCm < 1 || stopCm > 50) {
+        return { ok: false, error: 'INVALID_OBSTACLE_STOP', ack: this.#emitAck(cmdId, cmd, false, 'INVALID_OBSTACLE_STOP', 'stopCm must be in [1, 50].') };
       }
       d.obstacleStopCm = Number(stopCm.toFixed(1));
       this.#emitTelemetry();
@@ -1260,6 +1261,7 @@ export class MockMqttTransport extends BaseTransportAdapter {
       obstacleBackupTriggerCm: Number((d.obstacleBackupTriggerCm ?? 5).toFixed(1)),
       stageIndex: d.stageIndex ?? 0,
       stageCount: d.stageCount ?? d.activeMission?.waypoints?.length ?? 0,
+      postBackupProbe: d.postBackupProbe === true,
       rightCm: Number((d.rightCm ?? 41.0).toFixed(1)),
       lPwm: d.lPwm,
       rPwm: d.rPwm,

@@ -188,8 +188,8 @@ export function validateCommandArgs(cmd, args = {}) {
     }
   } else if (cmd === 'SET_OBSTACLE_STOP') {
     const stopCm = Number(args.stopCm);
-    if (!Number.isFinite(stopCm) || stopCm < 5 || stopCm > 50) {
-      return { ok: false, error: 'SET_OBSTACLE_STOP requires finite args.stopCm in [5, 50].' };
+    if (!Number.isFinite(stopCm) || stopCm < 1 || stopCm > 50) {
+      return { ok: false, error: 'SET_OBSTACLE_STOP requires finite args.stopCm in [1, 50].' };
     }
   } else if (cmd === 'SET_BACKUP_TRIGGER') {
     const backupCm = Number(args.backupCm);
@@ -406,6 +406,7 @@ export function parseMqttTelemetry(rawPayload, defaultSource = 'mqtt_hardware') 
         obstacleBackupTriggerCm: Number.isFinite(Number(obj.obstacleBackupTriggerCm)) ? Number(obj.obstacleBackupTriggerCm) : null,
         stageIndex: Number.isFinite(Number(obj.stageIndex)) ? Number(obj.stageIndex) : null,
         stageCount: Number.isFinite(Number(obj.stageCount)) ? Number(obj.stageCount) : null,
+        postBackupProbe: obj.postBackupProbe === true,
         rightCm: Number.isFinite(Number(obj.rightCm)) ? Number(obj.rightCm) : null,
         lPwm: Number.isFinite(Number(obj.lPwm)) ? Number(obj.lPwm) : 0,
         rPwm: Number.isFinite(Number(obj.rPwm)) ? Number(obj.rPwm) : 0,

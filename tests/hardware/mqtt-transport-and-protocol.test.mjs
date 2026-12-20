@@ -91,7 +91,9 @@ await test('2. Command serialization, QoS rules, and no-retain enforcement on /c
   assert.equal(correctionEnvelope.cmd, 'QUEUE_POSE_CORRECTION');
   const obstacleStopEnvelope = createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 3, args: { stopCm: 24 } });
   assert.equal(obstacleStopEnvelope.args.stopCm, 24);
-  assert.throws(() => createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 4, args: { stopCm: 4 } }));
+  const closeHaltEnvelope = createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 4, args: { stopCm: 2.5 } });
+  assert.equal(closeHaltEnvelope.args.stopCm, 2.5);
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 8, args: { stopCm: 0.5 } }));
   assert.throws(() => createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 5, args: { stopCm: 51 } }));
   assert.throws(() => createCommandEnvelope({ cmd: 'QUEUE_POSE_CORRECTION', seq: 6, args: { dxCm: 9, dyCm: 0 } }));
   assert.throws(() => createCommandEnvelope({ cmd: 'QUEUE_POSE_CORRECTION', seq: 7, args: { dxCm: 0, dyCm: 0 } }));
@@ -145,7 +147,7 @@ await test('4. Telemetry parsing, ACK parsing, and stale retained status detecti
   const tel = parseMqttTelemetry(JSON.stringify({
     v: '1.0', tMs: 500, mcu: 'ESP32', board: 'esp32-devkit', fwVersion: '4.1.0-MQTT',
     xCm: 109.0, yCm: 15.0, yawDeg: 180.0, frontCm: 42.3, obstacleStopCm: 24,
-    obstacleBackupTriggerCm: 5, stageIndex: 3, stageCount: 5, lPwm: 0, rPwm: 0,
+    obstacleBackupTriggerCm: 5, stageIndex: 3, stageCount: 5, postBackupProbe: true, lPwm: 0, rPwm: 0,
     encLeftTicks: 120, encRightTicks: 118, imuOk: true, navState: 'DISARMED', armed: false, fault: 'NONE'
   }));
   assert.equal(tel.ok, true);
@@ -155,6 +157,7 @@ await test('4. Telemetry parsing, ACK parsing, and stale retained status detecti
   assert.equal(tel.telemetry.obstacleBackupTriggerCm, 5);
   assert.equal(tel.telemetry.stageIndex, 3);
   assert.equal(tel.telemetry.stageCount, 5);
+  assert.equal(tel.telemetry.postBackupProbe, true);
 
   const ack = parseMqttAck(JSON.stringify({ v: '1.0', cmdId: 'cmd-1-aa', cmd: 'PING', ok: true, code: 'PONG' }));
   assert.equal(ack.ok, true);
@@ -195,6 +198,9 @@ await test('5. Mock MQTT transport: lifecycle, ACK, duplicate/expired rejection,
   assert.equal(mock.device.obstacleStopCm, 24);
   assert.equal(events.filter((e) => e.type === 'rx' && e.parsed?.type === 'telemetry').at(-1).parsed.obstacleStopCm, 24);
   assert.throws(() => createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 99, args: { stopCm: 51 } }));
+  const lowHalt = await mock.sendCommand('SET_OBSTACLE_STOP', { stopCm: 2.5 });
+  assert.equal(lowHalt.ok, true);
+  assert.equal(mock.device.obstacleStopCm, 2.5);
 
   // Reverse trigger is a separate live-tunable value and is reported independently.
   const backupTrigger = await mock.sendCommand('SET_BACKUP_TRIGGER', { backupCm: 5 });
@@ -202,7 +208,11 @@ await test('5. Mock MQTT transport: lifecycle, ACK, duplicate/expired rejection,
   assert.equal(backupTrigger.ack.code, 'BACKUP_TRIGGER_OK');
   assert.equal(mock.device.obstacleBackupTriggerCm, 5);
   assert.equal(events.filter((e) => e.type === 'rx' && e.parsed?.type === 'telemetry').at(-1).parsed.obstacleBackupTriggerCm, 5);
-  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_TRIGGER', seq: 100, args: { backupCm: 31 } }));
+  const lowBackup = await mock.sendCommand('SET_BACKUP_TRIGGER', { backupCm: 1.5 });
+  assert.equal(lowBackup.ok, true);
+  assert.equal(mock.device.obstacleBackupTriggerCm, 1.5);
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_TRIGGER', seq: 100, args: { backupCm: 0.5 } }));
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_TRIGGER', seq: 101, args: { backupCm: 31 } }));
 
   // Duplicate cmdId rejected
   const dup = await mock.sendCommand('PING', {}, { cmdId: ping.cmdId });
@@ -386,8 +396,9 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('if (gFrontRange.rawCm <= gStopObsCm)'), 'Emergency obstacle detection must use the latest raw front echo and live threshold');
   assert.ok(espGen.code.includes('float gStopObsCm = STOP_OBS_CM'), 'Generated ESP32 firmware must initialize the live threshold from the configured default');
   assert.ok(espGen.code.includes('SET_OBSTACLE_STOP'), 'Generated ESP32 firmware must accept live ultrasonic halt-distance updates');
-  assert.ok(espGen.code.includes('gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL'), 'Generated firmware must reject threshold changes while moving');
-  assert.ok(espGen.code.includes('stopCm < 5.0f || stopCm > 50.0f'), 'Generated firmware must bound the live halt distance to 5–50 cm');
+  assert.ok(espGen.code.includes('gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_BACKUP || gState == NAV_MANUAL'), 'Generated firmware must reject threshold changes while moving or backing up');
+  assert.ok(espGen.code.includes('stopCm < 1.0f || stopCm > 50.0f'), 'Generated firmware must allow halt settings below 5 cm while retaining a 1 cm lower bound');
+  assert.ok(espGen.code.includes('backupCm < 1.0f || backupCm > 30.0f'), 'Generated firmware must allow reverse-trigger settings below 5 cm');
   assert.ok(espGen.code.includes('if (gUsSlot == 0 || gUsSlot == 2)'), 'Front ultrasonic sensor must receive twice the scan priority of each side sensor');
   assert.ok(espGen.code.includes('gUsSlot = (gUsSlot + 1U) % 4U'), 'Triple ultrasonic schedule must use a four-slot front-priority cycle');
   assert.ok(espGen.code.includes('gObsHits = 5'), 'A single valid front reading inside the safety envelope must trigger immediate obstacle protection');

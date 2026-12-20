@@ -379,6 +379,11 @@ await test('16. Physical robot profile: ESP32 DevKit + L293D + 3x HC-SR04 round-
   assert.ok(gen.code.includes('gStageIndex') && gen.code.includes('stageIndex') && gen.code.includes('stageCount'), 'Generated firmware must track and report sequential mission stages');
   assert.ok(gen.code.includes('gFrontRange.rawCm <= gBackupTriggerCm'), 'A front obstacle must trigger backup at the independent reverse threshold');
   assert.ok(gen.code.includes('gFrontRange.rawCm > gBackupTriggerCm && gFrontRange.rawCm <= 40.0f'), 'A visible front wall must delay the planned turn until backup clearance');
+  assert.ok(gen.code.includes('POST_BACKUP_PROBE_CM = 2.5f'), 'A reverse recovery must be followed by a short forward probe');
+  assert.ok(gen.code.includes('gPostBackupProbe = true'), 'Reverse clearance must preserve the current stage and enter recheck mode');
+  assert.ok(gen.code.includes('publishEvent("BACKUP_RECHECK"'), 'The firmware must announce front-distance rechecking after reverse');
+  assert.ok(gen.code.includes('publishEvent("POST_BACKUP_PROBE"'), 'The firmware must announce the monitored forward probe');
+  assert.ok(gen.code.includes('postBackupProbe\\\":%s'), 'Telemetry must expose the post-backup probe state');
 });
 
 console.log(`ALL ${results.length} HARDWARE & SERIAL PROTOCOL TESTS PASSED:`);

@@ -832,15 +832,15 @@
               <div class="action-row" style="margin-top: var(--space-3); gap: var(--space-3); flex-wrap: wrap;">
                 <label class="inline-control" for="hw-obstacle-stop-cm" title="Jarak hard-halt saat robot menjalankan stage lurus terakhir.">
                   <span>Ultrasonic Halt (cm)</span>
-                  <input type="number" id="hw-obstacle-stop-cm" class="text-input mono" value="16" min="5" max="50" step="1" inputmode="numeric" aria-label="Jarak halt ultrasonik, 5 sampai 50 sentimeter" style="width: 78px;">
+                  <input type="number" id="hw-obstacle-stop-cm" class="text-input mono" value="16" min="1" max="50" step="0.5" inputmode="decimal" aria-label="Jarak halt ultrasonik, 1 sampai 50 sentimeter" style="width: 78px;">
                 </label>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-obstacle-stop" disabled title="Terapkan jarak halt ultrasonik ke ESP32 tanpa flash ulang; robot harus diam">Terapkan Jarak Halt</button>
                 <label class="inline-control" for="hw-backup-trigger-cm" title="Jarak baca sensor depan untuk memulai stage reverse sebelum robot melanjutkan ke stage berikutnya.">
                   <span>Reverse Trigger (cm)</span>
-                  <input type="number" id="hw-backup-trigger-cm" class="text-input mono" value="5" min="1" max="30" step="1" inputmode="numeric" aria-label="Jarak pemicu reverse, 1 sampai 30 sentimeter" style="width: 78px;">
+                  <input type="number" id="hw-backup-trigger-cm" class="text-input mono" value="5" min="1" max="30" step="0.5" inputmode="decimal" aria-label="Jarak pemicu reverse, 1 sampai 30 sentimeter" style="width: 78px;">
                 </label>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-backup-trigger" disabled title="Terapkan jarak pemicu reverse ke ESP32 tanpa flash ulang; robot harus diam">Terapkan Reverse</button>
-                <span class="panel-subtitle">Halt: 5–50 cm (default 16) · Reverse: 1–30 cm (default 5) · runtime (reset saat reboot); stage antara merayap di zona halt.</span>
+                <span class="panel-subtitle">Halt: 1–50 cm · Reverse: 1–30 cm (default 5) · step 0.5 cm; nilai di bawah 2 cm mungkin tidak stabil untuk HC-SR04.</span>
               </div>
               <div id="monitor-safety-reason" class="panel-subtitle" role="status" aria-live="polite" style="margin-top: var(--space-2);">
                 Hubungkan perangkat dan pastikan telemetry aktif (fresh) sebelum mengaktifkan ARM atau GO.
