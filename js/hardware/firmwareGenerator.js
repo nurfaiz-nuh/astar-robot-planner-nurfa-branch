@@ -618,11 +618,14 @@ float    gTurnBestErr = 180.0f;
 int16_t  gTurnStallBoost = 0;
 uint32_t gMoveKickUntilMs = 0;
 uint32_t gMoveStartMs = 0;
+uint32_t gBackupStartMs = 0;
+const float    BACKUP_CLEAR_CM = 15.0f; // Reverse until front wall clears this distance (cm)
+const uint32_t BACKUP_MAX_MS   = 350UL; // Max reverse recovery duration (ms)
 uint32_t gManualKickUntilMs = 0;
 int16_t  gManualTargetL = 0, gManualTargetR = 0;
 
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
-enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
+enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6, NAV_BACKUP=7 };
 enum SafetyFault : uint8_t { FAULT_NONE=0, FAULT_ESTOP=1, FAULT_COMM_TIMEOUT=2, FAULT_OBSTACLE=3, FAULT_IMU=4, FAULT_MQTT_LOST=5 };
 struct Waypoint2D { float xCm; float yCm; };
 
@@ -634,6 +637,7 @@ const char* navStateName(NavState s) {
     case NAV_MOVING: return "MOVING";
     case NAV_GOAL_REACHED: return "GOAL_REACHED";
     case NAV_MANUAL: return "MANUAL";
+    case NAV_BACKUP: return "BACKUP";
     default: return "FAULT_STOP";
   }
 }
@@ -860,7 +864,7 @@ void updateOdometry(uint32_t nowMs) {
   // Single-channel encoders cannot detect wheel direction; skip integration during in-place pivot turns
   bool turningInPlace = (gState == NAV_TURNING) || (gState == NAV_MANUAL && (gLastLPwm * gLastRPwm < 0));
   if (!turningInPlace && ds != 0.0f) {
-    float dirSign = (gState == NAV_MANUAL && gLastLPwm < 0 && gLastRPwm < 0) ? -1.0f : 1.0f;
+    float dirSign = ((gState == NAV_MANUAL && gLastLPwm < 0 && gLastRPwm < 0) || gState == NAV_BACKUP) ? -1.0f : 1.0f;
     float rad = gYawDeg * 0.01745329f;
     gPosX += dirSign * ds * cosf(rad);
     gPosY += dirSign * ds * sinf(rad);
@@ -1507,18 +1511,33 @@ void loop() {
   }
 
   // Local navigation & safety loop — internet latency is NEVER in the motor feedback loop
-  if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
+  if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING || gState == NAV_BACKUP)) {
     if (!gImuOk) { safeStop(FAULT_IMU); }
     else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
-    else if (gObsHits >= 2) {
-      // Option A: during NAV_MOVING with a next turn, soft-stop and advance to turning instead of FAULT_STOP
-      if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && (nowMs - gMoveStartMs) > 250UL) {
+    else if (gState == NAV_BACKUP) {
+      if (gFrontCm >= BACKUP_CLEAR_CM || (nowMs - gBackupStartMs) >= BACKUP_MAX_MS) {
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
         gObsHits = 0;
+        gFrontTurnHits = 0;
         gWpIdx++;
         publishEvent("FRONT_WALL_TURN", gActiveMissionId);
         beginWp(gWpIdx);
+      } else {
+        int16_t rev = -gCruisePwm;
+        gLastLPwm = rev; gLastRPwm = rev;
+        setMotors(gLastLPwm, gLastRPwm);
+      }
+    }
+    else if (gObsHits >= 2) {
+      // During NAV_MOVING with a next turn, reverse briefly (NAV_BACKUP) to clear the wall & update odometry before turning
+      if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && (nowMs - gMoveStartMs) > 250UL) {
+        gBackupStartMs = nowMs;
+        gState = NAV_BACKUP;
+        int16_t rev = -gCruisePwm;
+        gLastLPwm = rev; gLastRPwm = rev;
+        setMotors(gLastLPwm, gLastRPwm);
+        publishEvent("FRONT_WALL_BACKUP", gActiveMissionId);
       } else {
         safeStop(FAULT_OBSTACLE);
       }

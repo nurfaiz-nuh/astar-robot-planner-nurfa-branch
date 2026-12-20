@@ -550,26 +550,46 @@ export class ArenaCanvasRenderer {
   #drawUltrasonicRays(ctx, us, toPxX, toPxY) {
     const ox = toPxX(us.originX);
     const oy = toPxY(us.originY);
-    const rays = [us.left, us.front, us.right];
+    const rays = [
+      { tag: 'L', r: us.left },
+      { tag: 'F', r: us.front },
+      { tag: 'R', r: us.right }
+    ];
 
     ctx.save();
-    ctx.setLineDash([4, 4]);
+    ctx.font = '600 9px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.lineWidth = 1.25;
-    for (const r of rays) {
+    for (const item of rays) {
+      const r = item.r;
       if (!r) continue;
       const hx = toPxX(r.hitX);
       const hy = toPxY(r.hitY);
       const close = r.distCm < 15;
+      ctx.setLineDash([4, 4]);
       ctx.strokeStyle = close ? 'rgba(229, 169, 60, 0.8)' : 'rgba(143, 166, 142, 0.55)';
       ctx.beginPath();
       ctx.moveTo(ox, oy);
       ctx.lineTo(hx, hy);
       ctx.stroke();
 
+      ctx.setLineDash([]);
       ctx.fillStyle = close ? '#e5a93c' : '#8fa68e';
       ctx.beginPath();
       ctx.arc(hx, hy, 2.5, 0, Math.PI * 2);
       ctx.fill();
+
+      if (Number.isFinite(r.distCm) && r.distCm > 0) {
+        const label = `~${item.tag}:${Math.round(r.distCm)}`;
+        const tx = ox + (hx - ox) * 0.52;
+        const ty = oy + (hy - oy) * 0.52;
+        const tw = ctx.measureText(label).width + 4;
+        ctx.fillStyle = 'rgba(18, 20, 18, 0.78)';
+        ctx.fillRect(tx - tw / 2, ty - 6, tw, 12);
+        ctx.fillStyle = close ? '#fde68a' : '#c9d8c8';
+        ctx.fillText(label, tx, ty);
+      }
     }
     ctx.restore();
   }
