@@ -1178,22 +1178,50 @@ function init() {
   renderer = new ArenaCanvasRenderer(canvas);
   const wasdMiniCanvas = $('wasd-live-map-canvas');
   if (wasdMiniCanvas) wasdMiniRenderer = new ArenaCanvasRenderer(wasdMiniCanvas);
-  $('btn-wasd-sync-loc')?.addEventListener('click', () => {
+  $('btn-wasd-sync-loc')?.addEventListener('click', async () => {
     const est = state.localizedPose;
     if (!est || !est.ok) return;
     const prev = state.livePoseOffset || { dx: 0, dy: 0 };
-    state.livePoseOffset = {
+    const nextOff = {
       dx: Number((prev.dx + est.dxCm).toFixed(1)),
       dy: Number((prev.dy + est.dyCm).toFixed(1))
     };
+    const targetX = Math.min(122, Math.max(0, Number(est.xCm.toFixed(1))));
+    const targetY = Math.min(122, Math.max(0, Number(est.yCm.toFixed(1))));
+    let syncedHw = false;
+    if (hwWorkspace && hwWorkspace.connectionState?.connected) {
+      const res = await hwWorkspace.sendSetPose(targetX, targetY);
+      if (res && res.ok) {
+        syncedHw = true;
+        state.livePoseOffset = { dx: 0, dy: 0 };
+      } else if (res && !res.skipped) {
+        state.livePoseOffset = nextOff;
+        showToast($('toast-region'), { message: `Offset visual disimpan (${nextOff.dx}, ${nextOff.dy}) cm; SET_POSE ESP32 ditolak: ${res.error}`, tone: 'warning' });
+      } else {
+        state.livePoseOffset = nextOff;
+      }
+    } else {
+      state.livePoseOffset = nextOff;
+    }
     if (state.liveHardwarePose) {
-      state.liveHardwarePose.xCm = (state.liveHardwarePose.rawXCm ?? state.liveHardwarePose.xCm) + state.livePoseOffset.dx;
-      state.liveHardwarePose.yCm = (state.liveHardwarePose.rawYCm ?? state.liveHardwarePose.yCm) + state.livePoseOffset.dy;
+      if (syncedHw) {
+        state.liveHardwarePose.rawXCm = targetX;
+        state.liveHardwarePose.rawYCm = targetY;
+        state.liveHardwarePose.xCm = targetX;
+        state.liveHardwarePose.yCm = targetY;
+      } else {
+        state.liveHardwarePose.xCm = (state.liveHardwarePose.rawXCm ?? state.liveHardwarePose.xCm) + state.livePoseOffset.dx;
+        state.liveHardwarePose.yCm = (state.liveHardwarePose.rawYCm ?? state.liveHardwarePose.yCm) + state.livePoseOffset.dy;
+      }
     }
     state.localizedPose = null;
     if ($('btn-wasd-sync-loc')) $('btn-wasd-sync-loc').disabled = true;
-    if ($('btn-wasd-reset-loc')) $('btn-wasd-reset-loc').disabled = false;
-    showToast($('toast-region'), { message: `Offset visual disinkronkan: (${state.livePoseOffset.dx}, ${state.livePoseOffset.dy}) cm.`, tone: 'success' });
+    if ($('btn-wasd-reset-loc')) $('btn-wasd-reset-loc').disabled = syncedHw;
+    if (syncedHw) {
+      showToast($('toast-region'), { message: `Pose ESP32 & peta disinkronkan ke (${targetX}, ${targetY}) cm.`, tone: 'success' });
+    } else {
+      showToast($('toast-region'), { message: `Offset visual disinkronkan: (${state.livePoseOffset.dx}, ${state.livePoseOffset.dy}) cm.`, tone: 'success' });
+    }
     renderCanvasOnly();
   });
   $('btn-wasd-reset-loc')?.addEventListener('click', () => {

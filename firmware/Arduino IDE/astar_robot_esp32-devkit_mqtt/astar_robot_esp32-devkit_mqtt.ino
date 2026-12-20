@@ -666,6 +666,25 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     snprintf(tMsg, sizeof(tMsg), "kick=%d cruise=%d scale=%.2f turn=%d-%d", gKickPwm, gCruisePwm, gTurnScale, gTurnMinPwm, gTurnMaxPwm);
     Serial.println(tMsg);
     publishAck(cmdId, cmd, true, "TUNING_OK", tMsg);
+  } else if (strcmp(cmd, "SET_POSE") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before syncing pose");
+      return;
+    }
+    float px = 0.0f, py = 0.0f;
+    if (!extractJsonFloat(msg, "xCm", px) || !extractJsonFloat(msg, "yCm", py) ||
+        !isfinite(px) || !isfinite(py) || px < 0.0f || px > 122.0f || py < 0.0f || py > 122.0f) {
+      publishAck(cmdId, cmd, false, "INVALID_POSE", "xCm and yCm must be in [0, 122]");
+      return;
+    }
+    gPosX = px;
+    gPosY = py;
+    gOdoPrevL = hal::readAtomicInt32(&gTicksL);
+    gOdoPrevR = hal::readAtomicInt32(&gTicksR);
+    char pMsg[64];
+    snprintf(pMsg, sizeof(pMsg), "Pose set to (%.1f, %.1f) cm", gPosX, gPosY);
+    Serial.println(pMsg);
+    publishAck(cmdId, cmd, true, "POSE_OK", pMsg);
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
       publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
@@ -973,7 +992,19 @@ void loop() {
   if (gArmed && (gState == NAV_TURNING || gState == NAV_MOVING)) {
     if (!gImuOk) { safeStop(FAULT_IMU); }
     else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
-    else if (gObsHits >= 2) { safeStop(FAULT_OBSTACLE); }
+    else if (gObsHits >= 2) {
+      // Option A: during NAV_MOVING with a next turn, soft-stop and advance to turning instead of FAULT_STOP
+      if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && (nowMs - gMoveStartMs) > 250UL) {
+        setMotors(0, 0);
+        gLastLPwm = 0; gLastRPwm = 0;
+        gObsHits = 0;
+        gWpIdx++;
+        publishEvent("FRONT_WALL_TURN", gActiveMissionId);
+        beginWp(gWpIdx);
+      } else {
+        safeStop(FAULT_OBSTACLE);
+      }
+    }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
       if (fabsf(err) <= TURN_TOL_DEG) {

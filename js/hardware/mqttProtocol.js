@@ -37,6 +37,7 @@ export const MQTT_COMMANDS = Object.freeze([
   'RESET_ENC',
   'SET_SPEED',
   'SET_TUNING',
+  'SET_POSE',
   'MANUAL',
   'MISSION_BEGIN',
   'MISSION_CHUNK',
@@ -195,6 +196,12 @@ export function validateCommandArgs(cmd, args = {}) {
     const ts = Number(args.turnScale);
     if (!Number.isFinite(ts) || ts < 0.1 || ts > 1.5) {
       return { ok: false, error: 'SET_TUNING requires finite args.turnScale in [0.1, 1.5].' };
+    }
+  } else if (cmd === 'SET_POSE') {
+    const x = Number(args.xCm);
+    const y = Number(args.yCm);
+    if (!Number.isFinite(x) || x < 0 || x > 122 || !Number.isFinite(y) || y < 0 || y > 122) {
+      return { ok: false, error: 'SET_POSE requires finite args.xCm and args.yCm in [0, 122].' };
     }
   } else if (cmd === 'MANUAL') {
     if (!Number.isInteger(args.lPwm) || args.lPwm < -255 || args.lPwm > 255) {

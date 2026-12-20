@@ -1082,6 +1082,15 @@ export class MockMqttTransport extends BaseTransportAdapter {
       const t = d.tuning;
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'TUNING_OK', `kick=${t.kickPwm} cruise=${t.cruisePwm} scale=${t.turnScale} turn=${t.turnMinPwm}-${t.turnMaxPwm}`) };
     }
+    if (cmd === 'SET_POSE') {
+      if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'MANUAL') {
+        return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before syncing pose.') };
+      }
+      d.xCm = Number(Number(args.xCm).toFixed(1));
+      d.yCm = Number(Number(args.yCm).toFixed(1));
+      this.#emitTelemetry();
+      return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'POSE_OK', `Pose set to (${d.xCm}, ${d.yCm}) cm`) };
+    }
     if (cmd === 'ARM') {
       if (d.fault !== 'NONE') {
         return { ok: false, error: 'FAULT_ACTIVE', ack: this.#emitAck(cmdId, cmd, false, 'FAULT_ACTIVE', 'Cannot ARM while fault is active.') };

@@ -1461,6 +1461,14 @@ export class HardwareWorkspaceController {
     `;
   }
 
+  async sendSetPose(xCm, yCm) {
+    const adapter = this.#getActiveMqttAdapter();
+    if (!adapter) return { ok: false, skipped: true };
+    const x = Math.min(122, Math.max(0, Number(Number(xCm).toFixed(1))));
+    const y = Math.min(122, Math.max(0, Number(Number(yCm).toFixed(1))));
+    return adapter.sendCommand('SET_POSE', { xCm: x, yCm: y });
+  }
+
   getDiagnostics() {
     const activeMqtt = this.#getActiveMqttAdapter();
     return {
