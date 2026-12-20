@@ -85,6 +85,7 @@ const simulator = new DifferentialDriveSimulator({ fixedDt: 0.01, speedMultiplie
 let playbackMode = 'viz'; // 'sim' | 'viz'
 let appShell = null;
 let renderer = null;
+let wasdMiniRenderer = null;
 let chartSuite = null;
 let hwWorkspace = null;
 let projectWorkspace = null;
@@ -519,8 +520,7 @@ function runPlanning() {
 }
 
 function renderCanvasOnly() {
-  if (!renderer) return;
-  renderer.render({
+  const payload = {
     cell: state.cell,
     N: state.N,
     wall: state.wall,
@@ -537,7 +537,14 @@ function renderCanvasOnly() {
     simState: playbackMode === 'sim' ? simulator.state : null,
     simUltrasonic: playbackMode === 'sim' ? simulator.getUltrasonicSnapshot() : null,
     liveHardwarePose: state.liveHardwarePose || null
-  });
+  };
+  if (renderer) renderer.render(payload);
+  if (wasdMiniRenderer) {
+    const miniEl = $('wasd-live-map-canvas');
+    if (miniEl && miniEl.offsetParent !== null) {
+      wasdMiniRenderer.render({ ...payload, hoverCell: null });
+    }
+  }
 }
 
 function renderUI() {
@@ -1167,6 +1174,8 @@ function init() {
 
   const canvas = $('arena-canvas');
   renderer = new ArenaCanvasRenderer(canvas);
+  const wasdMiniCanvas = $('wasd-live-map-canvas');
+  if (wasdMiniCanvas) wasdMiniRenderer = new ArenaCanvasRenderer(wasdMiniCanvas);
   chartSuite = new EngineeringChartSuite($('charts-container'));
 
   appShell = new AppShellController({
@@ -1239,20 +1248,42 @@ function init() {
           dChanged(prev.frontCm, nextPose.frontCm) ||
           dChanged(prev.rightCm, nextPose.rightCm);
         state.liveHardwarePose = nextPose;
-        if (!Array.isArray(state.liveTrail)) state.liveTrail = [];
-        const lastPt = state.liveTrail[state.liveTrail.length - 1];
-        if (!lastPt || Math.hypot(nextPose.xCm - lastPt[0], nextPose.yCm - lastPt[1]) >= 0.4) {
-          state.liveTrail.push([nextPose.xCm, nextPose.yCm]);
-          if (state.liveTrail.length > 400) state.liveTrail.shift();
+        if (Array.isArray(hwWorkspace?.manualTrack) && hwWorkspace.manualTrack.length > 0 && hwWorkspace.manualRecState !== 'idle') {
+          state.liveTrail = hwWorkspace.manualTrack.map((p) => [p.xCm, p.yCm]);
           livePoseChanged = true;
+        } else {
+          if (!Array.isArray(state.liveTrail)) state.liveTrail = [];
+          const lastPt = state.liveTrail[state.liveTrail.length - 1];
+          if (!lastPt || Math.hypot(nextPose.xCm - lastPt[0], nextPose.yCm - lastPt[1]) >= 0.4) {
+            state.liveTrail.push([nextPose.xCm, nextPose.yCm]);
+            if (state.liveTrail.length > 400) state.liveTrail.shift();
+            livePoseChanged = true;
+          }
+        }
+        const poseTxt = $('wasd-live-pose-text');
+        if (poseTxt) {
+          const fStr = nextPose.frontCm !== null && nextPose.frontCm < 400 ? `${Math.round(nextPose.frontCm)}` : '--';
+          const lStr = nextPose.leftCm !== null && nextPose.leftCm < 400 ? `${Math.round(nextPose.leftCm)}` : '--';
+          const rStr = nextPose.rightCm !== null && nextPose.rightCm < 400 ? `${Math.round(nextPose.rightCm)}` : '--';
+          poseTxt.textContent = `(${nextPose.xCm.toFixed(1)}, ${nextPose.yCm.toFixed(1)}) cm · ${nextPose.yawDeg.toFixed(0)}° · L:${lStr} F:${fStr} R:${rStr} cm`;
         }
       } else if (state.liveHardwarePose) {
         state.liveHardwarePose = null;
+        const poseTxt = $('wasd-live-pose-text');
+        if (poseTxt) poseTxt.textContent = 'Menunggu telemetri live...';
         livePoseChanged = true;
       }
       renderOverviewWorkspace();
       syncUtilityMirrors();
       if (playbackMode === 'sim' || livePoseChanged) renderCanvasOnly();
+    },
+    onManualTrackChange: (track, recState) => {
+      if (recState === 'idle') {
+        state.liveTrail = [];
+      } else if (Array.isArray(track)) {
+        state.liveTrail = track.map((p) => [p.xCm, p.yCm]);
+      }
+      renderCanvasOnly();
     },
     onGoStarted: () => {
       state.liveTrail = [];

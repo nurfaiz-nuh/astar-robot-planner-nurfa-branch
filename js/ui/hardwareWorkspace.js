@@ -18,11 +18,12 @@ import { showToast } from './controls.js';
 const $ = (id) => document.getElementById(id);
 
 export class HardwareWorkspaceController {
-  constructor({ getPlanContext, toastRegion, onStateChange = null, onGoStarted = null }) {
+  constructor({ getPlanContext, toastRegion, onStateChange = null, onGoStarted = null, onManualTrackChange = null }) {
     this.getPlanContext = getPlanContext;
     this.toastRegion = toastRegion;
     this.onStateChange = onStateChange;
     this.onGoStarted = onGoStarted;
+    this.onManualTrackChange = onManualTrackChange;
     this.config = createDefaultHardwareConfig('arduino-nano-atmega328p');
     this.lastValidation = null;
     this.lastGenerated = null;
@@ -31,6 +32,12 @@ export class HardwareWorkspaceController {
     this.consoleFilter = 'all';
     this.latestId = null;
     this.latestTelemetry = null;
+    this.manualTrack = [];
+    this.manualRecState = 'idle'; // 'idle' | 'recording' | 'paused' | 'stopped'
+    this.manualRecAccumMs = 0;
+    this.manualRecStartedAt = null;
+    this.manualTrackDistCm = 0;
+    this.lastManualDir = '';
     this.latestAck = null;
     this.latestCommandState = null;
     this.latestMqttStatus = null;
@@ -496,6 +503,7 @@ export class HardwareWorkspaceController {
       };
       const args = map[dir];
       if (!args) return;
+      this.lastManualDir = dir;
       const res = await adapter.sendCommand('MANUAL', args);
       if (res && !res.ok) {
         showToast(this.toastRegion, { message: `Perintah MANUAL gagal: ${res.error}`, tone: 'error' });
@@ -550,6 +558,133 @@ export class HardwareWorkspaceController {
     $('btn-wasd-stop')?.addEventListener('click', () => {
       stopHold(false);
       driveManual('stop');
+    });
+
+    const getManualRecElapsedMs = () => {
+      if (this.manualRecState === 'recording' && this.manualRecStartedAt) {
+        return this.manualRecAccumMs + (Date.now() - this.manualRecStartedAt);
+      }
+      return this.manualRecAccumMs;
+    };
+
+    const syncManualRecUi = () => {
+      const startBtn = $('btn-wasd-rec-start');
+      const pauseBtn = $('btn-wasd-rec-pause');
+      const stopBtn = $('btn-wasd-rec-stop');
+      const clearBtn = $('btn-wasd-rec-clear');
+      const exportBtn = $('btn-wasd-rec-export');
+      const statusEl = $('wasd-rec-status');
+      const isRec = this.manualRecState === 'recording';
+      const isPaused = this.manualRecState === 'paused';
+      const hasPts = this.manualTrack.length > 0;
+
+      if (startBtn) startBtn.textContent = (isRec || isPaused) ? 'Ulang Rekam' : 'Rekam';
+      if (pauseBtn) {
+        pauseBtn.disabled = !(isRec || isPaused);
+        pauseBtn.textContent = isPaused ? 'Lanjut' : 'Jeda';
+      }
+      if (stopBtn) stopBtn.disabled = !(isRec || isPaused);
+      if (clearBtn) clearBtn.disabled = !hasPts;
+      if (exportBtn) exportBtn.disabled = !hasPts;
+
+      if (statusEl) {
+        const sec = (getManualRecElapsedMs() / 1000).toFixed(1);
+        const label = isRec ? 'Merekam' : isPaused ? 'Dijeda' : this.manualRecState === 'stopped' ? 'Selesai' : 'Siap merekam';
+        statusEl.dataset.recState = this.manualRecState;
+        statusEl.textContent = `${label} · ${this.manualTrack.length} titik · ${sec} dtk · ${this.manualTrackDistCm.toFixed(1)} cm`;
+      }
+    };
+
+    const recordManualSample = (tel) => {
+      if (this.manualRecState !== 'recording' || !tel) return;
+      if (!Number.isFinite(tel.xCm) || !Number.isFinite(tel.yCm)) return;
+      const tMs = Math.round(getManualRecElapsedMs());
+      const prev = this.manualTrack[this.manualTrack.length - 1];
+      const dist = prev ? Math.hypot(tel.xCm - prev.xCm, tel.yCm - prev.yCm) : 0;
+      const yawDiff = prev ? Math.abs((tel.yawDeg || 0) - (prev.yawDeg || 0)) : 999;
+      if (prev && dist < 0.2 && yawDiff < 1.0 && (tMs - prev.tMs) < 250) {
+        syncManualRecUi();
+        return;
+      }
+      this.manualTrackDistCm += dist;
+      this.manualTrack.push({
+        tMs,
+        xCm: Number(tel.xCm.toFixed(2)),
+        yCm: Number(tel.yCm.toFixed(2)),
+        yawDeg: Number((tel.yawDeg || 0).toFixed(1)),
+        leftCm: Number.isFinite(Number(tel.leftCm)) ? Number(Number(tel.leftCm).toFixed(1)) : '',
+        frontCm: Number.isFinite(Number(tel.frontCm)) ? Number(Number(tel.frontCm).toFixed(1)) : '',
+        rightCm: Number.isFinite(Number(tel.rightCm)) ? Number(Number(tel.rightCm).toFixed(1)) : '',
+        lPwm: tel.lPwm ?? 0,
+        rPwm: tel.rPwm ?? 0,
+        dir: this.lastManualDir || ''
+      });
+      if (this.manualTrack.length > 2000) this.manualTrack.shift();
+      syncManualRecUi();
+      this.onManualTrackChange?.(this.manualTrack, this.manualRecState);
+    };
+    this._recordManualSample = recordManualSample;
+
+    $('btn-wasd-rec-start')?.addEventListener('click', () => {
+      this.manualTrack = [];
+      this.manualRecAccumMs = 0;
+      this.manualRecStartedAt = Date.now();
+      this.manualTrackDistCm = 0;
+      this.manualRecState = 'recording';
+      if (this.latestTelemetry) recordManualSample(this.latestTelemetry);
+      syncManualRecUi();
+      this.onManualTrackChange?.(this.manualTrack, this.manualRecState);
+    });
+
+    $('btn-wasd-rec-pause')?.addEventListener('click', () => {
+      if (this.manualRecState === 'recording') {
+        this.manualRecAccumMs += Date.now() - (this.manualRecStartedAt || Date.now());
+        this.manualRecStartedAt = null;
+        this.manualRecState = 'paused';
+      } else if (this.manualRecState === 'paused') {
+        this.manualRecStartedAt = Date.now();
+        this.manualRecState = 'recording';
+        if (this.latestTelemetry) recordManualSample(this.latestTelemetry);
+      }
+      syncManualRecUi();
+      this.onManualTrackChange?.(this.manualTrack, this.manualRecState);
+    });
+
+    $('btn-wasd-rec-stop')?.addEventListener('click', () => {
+      if (this.manualRecState === 'recording') {
+        this.manualRecAccumMs += Date.now() - (this.manualRecStartedAt || Date.now());
+        this.manualRecStartedAt = null;
+      }
+      this.manualRecState = 'stopped';
+      stopHold(true);
+      syncManualRecUi();
+      this.onManualTrackChange?.(this.manualTrack, this.manualRecState);
+    });
+
+    $('btn-wasd-rec-clear')?.addEventListener('click', () => {
+      this.manualTrack = [];
+      this.manualRecAccumMs = 0;
+      this.manualRecStartedAt = null;
+      this.manualTrackDistCm = 0;
+      this.manualRecState = 'idle';
+      syncManualRecUi();
+      this.onManualTrackChange?.(this.manualTrack, this.manualRecState);
+    });
+
+    $('btn-wasd-rec-export')?.addEventListener('click', () => {
+      if (!this.manualTrack.length) return;
+      const header = 'tMs,xCm,yCm,yawDeg,leftCm,frontCm,rightCm,lPwm,rPwm,dir';
+      const rows = this.manualTrack.map((p) =>
+        `${p.tMs},${p.xCm},${p.yCm},${p.yawDeg},${p.leftCm},${p.frontCm},${p.rightCm},${p.lPwm},${p.rPwm},${p.dir}`
+      );
+      const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `wasd-track-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(this.toastRegion, { message: `Jejak manual diekspor (${this.manualTrack.length} titik).`, tone: 'success' });
     });
 
     document.addEventListener('keydown', (e) => {
@@ -912,6 +1047,7 @@ export class HardwareWorkspaceController {
           this._prevEncSample = { tMs: nextTel.tMs, encL: nextTel.encLeftTicks, encR: nextTel.encRightTicks };
         }
         this.latestTelemetry = nextTel;
+        this._recordManualSample?.(nextTel);
         // Log telemetry every 10th frame (~2.5s) so TX/ACK/STATUS/EVENT lines stay visible
         this.mqttTelLogCount = (this.mqttTelLogCount + 1) % 10;
         if (this.mqttTelLogCount === 1) {

@@ -854,12 +854,37 @@
                     </label>
                   </div>
                 </div>
-                <div class="action-row wasd-dpad">
-                  <button type="button" class="btn btn-sm" id="btn-wasd-w" disabled>W · Maju</button>
-                  <button type="button" class="btn btn-sm" id="btn-wasd-a" disabled>A · Kiri</button>
-                  <button type="button" class="btn btn-sm" id="btn-wasd-s" disabled>S · Mundur</button>
-                  <button type="button" class="btn btn-sm" id="btn-wasd-d" disabled>D · Kanan</button>
-                  <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-stop" disabled>X · Stop</button>
+                <div class="wasd-workspace-grid">
+                  <div class="wasd-controls-col">
+                    <div class="action-row wasd-dpad">
+                      <button type="button" class="btn btn-sm" id="btn-wasd-w" disabled>W · Maju</button>
+                      <button type="button" class="btn btn-sm" id="btn-wasd-a" disabled>A · Kiri</button>
+                      <button type="button" class="btn btn-sm" id="btn-wasd-s" disabled>S · Mundur</button>
+                      <button type="button" class="btn btn-sm" id="btn-wasd-d" disabled>D · Kanan</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-stop" disabled>X · Stop</button>
+                    </div>
+                    <div class="wasd-rec-panel">
+                      <div class="action-row wasd-rec-row">
+                        <button type="button" class="btn btn-sm" id="btn-wasd-rec-start" title="Mulai merekam jejak GPS manual (WASD)">Rekam</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-rec-pause" disabled title="Jeda atau lanjutkan perekaman jejak">Jeda</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-rec-stop" disabled title="Hentikan perekaman dan simpan jejak sementara di peta">Stop Rekam</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-rec-clear" disabled title="Hapus jejak rekaman dari peta">Hapus Jejak</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="btn-wasd-rec-export" disabled title="Unduh jejak rekaman sebagai file CSV acuan">CSV</button>
+                      </div>
+                      <div class="wasd-rec-status mono" id="wasd-rec-status" role="status" aria-live="polite">
+                        Siap merekam · 0 titik · 0.0 dtk · 0.0 cm
+                      </div>
+                      <div class="panel-subtitle" style="margin-top: var(--space-1);">
+                        Marker <strong>LIVE</strong> magenta menampilkan estimasi pose (IMU + waktu/kecepatan) beserta 3 pancaran hitscan ultrasonik real-time (<code>L/F/R</code>) terhadap dinding peta virtual.
+                      </div>
+                    </div>
+                  </div>
+                  <div class="wasd-map-col">
+                    <div class="wasd-map-frame">
+                      <canvas id="wasd-live-map-canvas" class="wasd-live-map-canvas" aria-label="Peta live GPS dan hitscan ultrasonik untuk uji gerak manual WASD"></canvas>
+                    </div>
+                    <div class="wasd-live-pose mono" id="wasd-live-pose-text">Menunggu telemetri live...</div>
+                  </div>
                 </div>
               </div>
               <div id="monitor-offline-banner" class="notice-box">
