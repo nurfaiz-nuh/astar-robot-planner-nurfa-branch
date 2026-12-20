@@ -119,6 +119,9 @@ namespace hal {
 #define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
 // Verified on robot: turning LEFT (CCW) gave CW on GY-521 mount -> inverted (-1)
 #define GYRO_Z_SIGN -1
+// 1 = Time-based straight distance (calibrated 7 cm / 250 ms = 28 cm/s @ PWM 85) + MPU6050 heading lock
+// 0 = Encoder-based straight distance + dual-encoder sync PID
+#define USE_TIME_BASED_NAV 1
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -534,6 +537,9 @@ function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planRe
 #define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
 // Verified on robot: turning LEFT (CCW) gave CW on GY-521 mount -> inverted (-1)
 #define GYRO_Z_SIGN -1
+// 1 = Time-based straight distance (calibrated 7 cm / 250 ms = 28 cm/s @ PWM 85) + MPU6050 heading lock
+// 0 = Encoder-based straight distance + dual-encoder sync PID
+#define USE_TIME_BASED_NAV 1
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -584,6 +590,7 @@ const float KD_ENC = 0.30f;
 const int16_t  KICK_PWM         = 100;   // Breakaway pulse PWM to overcome static deadband
 const uint32_t KICK_MS          = 60UL;  // Breakaway pulse duration from standstill
 const int16_t  DRIVE_CRUISE_PWM = 85;    // Straight cruise PWM after kickstart (slow & safe)
+const float    STRAIGHT_CM_PER_SEC = 28.0f; // Measured: 7 cm per 250 ms at PWM 85
 const float TURN_SCALE      = 0.50f;  // Linear turn PWM ratio relative to cruise PWM
 const float TURN_SLOW_DEG   = 22.0f;  // Enter pulse-and-coast braking zone below this error (deg)
 const float TURN_TOL_DEG    = 5.0f;   // Stop turning cleanly inside this tolerance (deg)
@@ -596,6 +603,7 @@ uint32_t gTurnPulseMs = 0;
 bool gTurnPulseActive = false;
 uint32_t gTurnSettleMs = 0;
 uint32_t gMoveKickUntilMs = 0;
+uint32_t gMoveStartMs = 0;
 uint32_t gManualKickUntilMs = 0;
 int16_t  gManualTargetL = 0, gManualTargetR = 0;
 
@@ -808,9 +816,21 @@ void resetStraightPid() {
 }
 void updateOdometry(uint32_t nowMs) {
   if (nowMs - gLastOdoMs < 50UL) return;
+  float dtSec = (float)(nowMs - gLastOdoMs) * 0.001f;
+  if (dtSec > 0.25f) dtSec = 0.05f;
   gLastOdoMs = nowMs;
   int32_t curL = hal::readAtomicInt32(&gTicksL);
   int32_t curR = hal::readAtomicInt32(&gTicksR);
+#if USE_TIME_BASED_NAV
+  gOdoPrevL = curL;
+  gOdoPrevR = curR;
+  if (gState == NAV_MOVING) {
+    float ds = STRAIGHT_CM_PER_SEC * dtSec;
+    float rad = gYawDeg * 0.01745329f;
+    gPosX += ds * cosf(rad);
+    gPosY += ds * sinf(rad);
+  }
+#else
   int32_t dR = curR - gOdoPrevR;
 #if SINGLE_ENCODER_RIGHT
   float ds = (float)dR * CM_PER_TICK;
@@ -828,6 +848,7 @@ void updateOdometry(uint32_t nowMs) {
     gPosX += dirSign * ds * cosf(rad);
     gPosY += dirSign * ds * sinf(rad);
   }
+#endif
 }
 uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0, gManualUntilMs = 0;
 long gLastSeq = 0;
@@ -1409,6 +1430,7 @@ void loop() {
           gSegStartL = hal::readAtomicInt32(&gTicksL);
           gSegStartR = hal::readAtomicInt32(&gTicksR);
           resetStraightPid();
+          gMoveStartMs = nowMs;
           gMoveKickUntilMs = nowMs + KICK_MS;
           gState = NAV_MOVING;
         }
@@ -1441,12 +1463,16 @@ void loop() {
         }
       }
     } else if (gState == NAV_MOVING) {
+#if USE_TIME_BASED_NAV
+      float tr = ((float)(nowMs - gMoveStartMs) * 0.001f) * STRAIGHT_CM_PER_SEC;
+#else
       int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
 #if SINGLE_ENCODER_RIGHT
       float tr = (float)dR * CM_PER_TICK;
 #else
       int32_t dL = hal::readAtomicInt32(&gTicksL) - gSegStartL;
       float tr = 0.5f * (float)(dL + dR) * CM_PER_TICK;
+#endif
 #endif
       bool turnReady = (tr >= gSegDist);
 #if HAS_TRIPLE_ULTRASONIC
@@ -1481,9 +1507,9 @@ void loop() {
         gYawPrevErr = errYaw;
         float uYaw = KP_YAW * errYaw + KI_YAW * gYawInt + KD_YAW * dYaw;
 
-        // 2. Dual-Encoder Pulse Sync PID (dL > dR -> slow Left, speed Right)
+        // 2. Dual-Encoder Pulse Sync PID (disabled in time-based mode or if one channel reads 0)
         float uEnc = 0.0f;
-#if !SINGLE_ENCODER_RIGHT
+#if !SINGLE_ENCODER_RIGHT && !USE_TIME_BASED_NAV
         // Safety guard: disable encoder sync if one encoder appears disconnected (0 ticks while other >= 6)
         bool oneEncoderDead = ((dL + dR) >= 6) && (dL == 0 || dR == 0);
         if (!oneEncoderDead) {
