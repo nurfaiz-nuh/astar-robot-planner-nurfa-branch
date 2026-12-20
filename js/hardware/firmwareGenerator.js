@@ -149,7 +149,7 @@ const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 // PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
 const float WHEEL_R_CM    = ${Number(params.rr).toFixed(2)}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
-const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
+const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 16}.0f;
 const int16_t MIN_PWM     = ${safety.minPwm ?? 90};
 const int16_t MAX_PWM     = ${safety.maxPwm ?? 200};
 const uint32_t COMM_TO_MS = ${safety.commTimeoutMs ?? 2500}UL;
@@ -568,7 +568,7 @@ const int8_t  PIN_I2C_SCL = ${resolvePinMacro(board, p.imuScl)};
 // PPR must be calibrated at the wheel shaft (post-gearbox): CM_PER_TICK = (2 * pi * WHEEL_R_CM) / PPR.
 const float WHEEL_R_CM    = ${Number(params.rr).toFixed(2)}f;
 const float CM_PER_TICK   = (2.0f * 3.1415926f * WHEEL_R_CM) / ${params.ppr}.0f;
-const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 10}.0f;
+const float STOP_OBS_CM   = ${safety.obstacleStopCm ?? 16}.0f;
 const float FRONT_TURN_CM = 14.0f;  // Primary front-wall trigger distance before turning (cm)
 const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
 const float SIDE_ASSIST_MAX_CM = 18.0f; // Max extra distance to wait for ultrasonic trigger (cm)
@@ -623,13 +623,13 @@ uint32_t gMoveKickUntilMs = 0;
 uint32_t gMoveStartMs = 0;
 uint32_t gBackupStartMs = 0;
 uint32_t gBackupLastFrontSampleMs = 0;
-const float    BACKUP_CLEAR_CM = 15.0f; // Required front clearance before resuming navigation
+const float    BACKUP_CLEAR_CM = 12.0f; // Required front clearance before resuming navigation
 const uint32_t BACKUP_STOP_MS  = 120UL; // Confirm motor stop before reversing
 const uint32_t BACKUP_KICK_MS  = 90UL;  // Reverse breakaway pulse after the stop interval
-const float BACKUP_MIN_DISTANCE_CM = 4.0f;
-const float BACKUP_MAX_DISTANCE_CM = 10.5f; // Leave room for the 50ms odometry sampling step
+const float BACKUP_MIN_DISTANCE_CM = 2.0f;
+const float BACKUP_MAX_DISTANCE_CM = 18.0f; // Allow clearance even when the bumper begins almost against the wall
 const uint8_t BACKUP_CLEAR_HITS_REQUIRED = 2;
-const uint32_t BACKUP_MAX_MS   = 900UL; // Time guard if odometry or range confirmation stalls
+const uint32_t BACKUP_MAX_MS   = 1600UL; // Time guard if odometry or range confirmation stalls
 const float    FINAL_BRAKE_DISTANCE_CM = 10.0f;
 const int16_t  FINAL_APPROACH_MIN_PWM = 70; // Conservative crawl; calibrate on the actual floor
 uint32_t gManualKickUntilMs = 0;
@@ -793,7 +793,7 @@ void updateImu() {
 
 // --- ULTRASONIC DRIVER (ROUND-ROBIN, FILTERED, FRESHNESS-TRACKED) ---
 const uint32_t ULTRASONIC_MAX_AGE_MS = 360UL;
-const float ULTRASONIC_MIN_CM = 2.0f;
+const float ULTRASONIC_MIN_CM = 0.5f;
 const float ULTRASONIC_MAX_CM = 300.0f;
 struct UltrasonicRange {
   float samples[3];
@@ -856,28 +856,42 @@ float readUltrasonicPin(uint8_t trigPin, uint8_t echoPin) {
   hal::writeDigital(trigPin, false);
   // 18ms covers roughly 3m; ignore implausibly short/long echoes.
   unsigned long dur = pulseIn(echoPin, HIGH, 18000UL);
-  return (dur >= 116UL && dur <= 17500UL) ? (dur * 0.0343f * 0.5f) : 999.0f;
+  return (dur >= 30UL && dur <= 17500UL) ? (dur * 0.0343f * 0.5f) : 999.0f;
 }
 
 void updateFrontObstacleCounters() {
-  if (!gFrontRange.valid) return; // Invalid echo must not masquerade as clear space.
-  if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
-  if (gFrontCm > 0.5f && gFrontCm <= FRONT_TURN_CM) { if (gFrontTurnHits < 5) gFrontTurnHits++; } else { gFrontTurnHits = 0; }
+  // Safety uses the latest raw echo, not the median-filtered navigation range.
+  // This keeps filtering latency out of the emergency stop/reverse decision.
+  if (!gFrontRange.valid) return; // Unknown echo is not proof of a clear path.
+  if (gFrontRange.rawCm <= STOP_OBS_CM) {
+    // One valid front return inside the safety envelope is enough to brake
+    // and enter reverse; do not wait for another round-robin sensor cycle.
+    gObsHits = 5;
+  } else {
+    gObsHits = 0;
+  }
+  if (gFrontRange.rawCm > 0.5f && gFrontRange.rawCm <= FRONT_TURN_CM) {
+    if (gFrontTurnHits < 5) gFrontTurnHits++;
+  } else {
+    gFrontTurnHits = 0;
+  }
 }
 
 void updateUltrasonic(uint32_t nowMs) {
 #if HAS_TRIPLE_ULTRASONIC
   if (nowMs - gLastUsMs < 50UL) return; // 50ms between pings prevents acoustic crosstalk.
   gLastUsMs = nowMs;
-  if (gUsSlot == 0) {
-    recordUltrasonicSample(gLeftRange.samples, gLeftRange.rawCm, gLeftRange.filteredCm, gLeftRange.lastReadMs, gLeftRange.sampleCount, gLeftRange.nextSample, gLeftRange.valid, readUltrasonicPin(PIN_US_L_TRIG, PIN_US_L_ECHO), nowMs, gLeftCm);
-  } else if (gUsSlot == 1) {
+  // Front gets two slots per four pings (100ms); each side gets one (200ms).
+  // Every ping remains separated by 50ms to reduce HC-SR04 acoustic crosstalk.
+  if (gUsSlot == 0 || gUsSlot == 2) {
     recordUltrasonicSample(gFrontRange.samples, gFrontRange.rawCm, gFrontRange.filteredCm, gFrontRange.lastReadMs, gFrontRange.sampleCount, gFrontRange.nextSample, gFrontRange.valid, readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO), nowMs, gFrontCm);
     updateFrontObstacleCounters();
+  } else if (gUsSlot == 1) {
+    recordUltrasonicSample(gLeftRange.samples, gLeftRange.rawCm, gLeftRange.filteredCm, gLeftRange.lastReadMs, gLeftRange.sampleCount, gLeftRange.nextSample, gLeftRange.valid, readUltrasonicPin(PIN_US_L_TRIG, PIN_US_L_ECHO), nowMs, gLeftCm);
   } else {
     recordUltrasonicSample(gRightRange.samples, gRightRange.rawCm, gRightRange.filteredCm, gRightRange.lastReadMs, gRightRange.sampleCount, gRightRange.nextSample, gRightRange.valid, readUltrasonicPin(PIN_US_R_TRIG, PIN_US_R_ECHO), nowMs, gRightCm);
   }
-  gUsSlot = (gUsSlot + 1U) % 3U;
+  gUsSlot = (gUsSlot + 1U) % 4U;
 #else
   if (nowMs - gLastUsMs < 60UL) return;
   gLastUsMs = nowMs;
@@ -1800,7 +1814,7 @@ void loop() {
       bool hasNextWp = (gWpIdx + 1) < gNumWaypoints;
       if (hasNextWp) {
         // Ultrasonic-prioritized turn trigger: A* provides turn direction; sensors decide WHEN to turn.
-        bool frontWallClose = (gFrontTurnHits >= 2 && ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) && tr >= gSegDist * 0.35f);
+        bool frontWallClose = (gFrontTurnHits >= 2 && ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) && gFrontRange.rawCm <= FRONT_TURN_CM && tr >= gSegDist * 0.35f);
         if (frontWallClose) {
           turnReady = true;
         } else if (tr >= gSegDist && tr < (gSegDist + SIDE_ASSIST_MAX_CM)) {

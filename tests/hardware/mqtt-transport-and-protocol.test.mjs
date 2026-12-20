@@ -355,6 +355,14 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('gBackupDistanceCm >= BACKUP_MIN_DISTANCE_CM'), 'Reverse must cover a minimum measured travel distance before resuming');
   assert.ok(espGen.code.includes('gBackupClearHits >= BACKUP_CLEAR_HITS_REQUIRED'), 'Reverse must require multiple front clearance samples');
   assert.ok(espGen.code.includes('gFrontRange.rawCm >= BACKUP_CLEAR_CM'), 'Backup must finish only while the latest raw front echo confirms clearance');
+  assert.ok(espGen.code.includes('if (gFrontRange.rawCm <= STOP_OBS_CM)'), 'Emergency obstacle detection must use the latest raw front echo');
+  assert.ok(espGen.code.includes('if (gUsSlot == 0 || gUsSlot == 2)'), 'Front ultrasonic sensor must receive twice the scan priority of each side sensor');
+  assert.ok(espGen.code.includes('gUsSlot = (gUsSlot + 1U) % 4U'), 'Triple ultrasonic schedule must use a four-slot front-priority cycle');
+  assert.ok(espGen.code.includes('gObsHits = 5'), 'A single valid front reading inside the safety envelope must trigger immediate obstacle protection');
+  assert.ok(espGen.code.includes('gFrontRange.rawCm <= FRONT_TURN_CM'), 'Front turn trigger must use the latest raw range');
+  assert.ok(espGen.code.includes('BACKUP_CLEAR_CM = 12.0f'), 'Clearance threshold must be reachable within the reverse-distance allowance');
+  assert.ok(espGen.code.includes('BACKUP_MAX_DISTANCE_CM = 18.0f'), 'Reverse distance allowance must exceed the clearance threshold');
+  assert.ok(espGen.code.includes('ULTRASONIC_MIN_CM = 0.5f'), 'Very close ultrasonic returns must remain valid for emergency detection');
   assert.ok(espGen.code.includes('ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs)'), 'Front clearance must come from a fresh valid ping');
   assert.ok(espGen.code.includes('recordUltrasonicSample'), 'Generated firmware must validate and filter ultrasonic samples');
   assert.ok(espGen.code.includes('medianOfThree'), 'Ultrasonic filtering must reject isolated range spikes');
