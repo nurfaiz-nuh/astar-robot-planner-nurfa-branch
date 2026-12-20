@@ -839,8 +839,13 @@
                   <span>Reverse Trigger (cm)</span>
                   <input type="number" id="hw-backup-trigger-cm" class="text-input mono" value="5" min="1" max="30" step="0.5" inputmode="decimal" aria-label="Jarak pemicu reverse, 1 sampai 30 sentimeter" style="width: 78px;">
                 </label>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-backup-trigger" disabled title="Terapkan jarak pemicu reverse ke ESP32 tanpa flash ulang; robot harus diam">Terapkan Reverse</button>
-                <span class="panel-subtitle">Halt: 1–50 cm · Reverse: 1–30 cm (default 5) · step 0.5 cm; nilai di bawah 2 cm mungkin tidak stabil untuk HC-SR04.</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-backup-trigger" disabled title="Terapkan jarak pemicu reverse ke ESP32 tanpa flash ulang; robot harus diam">Terapkan Trigger</button>
+                <label class="inline-control" for="hw-backup-distance-cm" title="Target jarak tempuh mundur; firmware tetap menunggu clearance sensor depan dan membatasi jarak maksimum 18 cm.">
+                  <span>Reverse Distance (cm)</span>
+                  <input type="number" id="hw-backup-distance-cm" class="text-input mono" value="5" min="2" max="18" step="0.5" inputmode="decimal" aria-label="Target jarak mundur, 2 sampai 18 sentimeter" style="width: 78px;">
+                </label>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-backup-distance" disabled title="Terapkan target jarak mundur ke ESP32 tanpa flash ulang; robot harus diam">Set Distance</button>
+                <span class="panel-subtitle">Halt: 1–50 cm · Trigger: 1–30 cm · Reverse target: 2–18 cm (default 5) · step 0.5 cm. Reverse dapat berlanjut sampai clearance 12 cm terkonfirmasi, dengan batas aman 18 cm.</span>
               </div>
               <div id="monitor-safety-reason" class="panel-subtitle" role="status" aria-live="polite" style="margin-top: var(--space-2);">
                 Hubungkan perangkat dan pastikan telemetry aktif (fresh) sebelum mengaktifkan ARM atau GO.

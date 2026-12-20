@@ -147,7 +147,7 @@ await test('4. Telemetry parsing, ACK parsing, and stale retained status detecti
   const tel = parseMqttTelemetry(JSON.stringify({
     v: '1.0', tMs: 500, mcu: 'ESP32', board: 'esp32-devkit', fwVersion: '4.1.0-MQTT',
     xCm: 109.0, yCm: 15.0, yawDeg: 180.0, frontCm: 42.3, obstacleStopCm: 24,
-    obstacleBackupTriggerCm: 5, stageIndex: 3, stageCount: 5, postBackupProbe: true, lPwm: 0, rPwm: 0,
+    obstacleBackupTriggerCm: 5, obstacleBackupDistanceCm: 6.5, backupDistanceCm: 4.5, stageIndex: 3, stageCount: 5, postBackupProbe: true, lPwm: 0, rPwm: 0,
     encLeftTicks: 120, encRightTicks: 118, imuOk: true, navState: 'DISARMED', armed: false, fault: 'NONE'
   }));
   assert.equal(tel.ok, true);
@@ -155,6 +155,8 @@ await test('4. Telemetry parsing, ACK parsing, and stale retained status detecti
   assert.equal(tel.telemetry.encLeftTicks, 120);
   assert.equal(tel.telemetry.obstacleStopCm, 24);
   assert.equal(tel.telemetry.obstacleBackupTriggerCm, 5);
+  assert.equal(tel.telemetry.obstacleBackupDistanceCm, 6.5);
+  assert.equal(tel.telemetry.backupDistanceCm, 4.5);
   assert.equal(tel.telemetry.stageIndex, 3);
   assert.equal(tel.telemetry.stageCount, 5);
   assert.equal(tel.telemetry.postBackupProbe, true);
@@ -198,6 +200,7 @@ await test('5. Mock MQTT transport: lifecycle, ACK, duplicate/expired rejection,
   assert.equal(mock.device.obstacleStopCm, 24);
   assert.equal(events.filter((e) => e.type === 'rx' && e.parsed?.type === 'telemetry').at(-1).parsed.obstacleStopCm, 24);
   assert.throws(() => createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 99, args: { stopCm: 51 } }));
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 98, args: { stopCm: 2.25 } }));
   const lowHalt = await mock.sendCommand('SET_OBSTACLE_STOP', { stopCm: 2.5 });
   assert.equal(lowHalt.ok, true);
   assert.equal(mock.device.obstacleStopCm, 2.5);
@@ -212,7 +215,17 @@ await test('5. Mock MQTT transport: lifecycle, ACK, duplicate/expired rejection,
   assert.equal(lowBackup.ok, true);
   assert.equal(mock.device.obstacleBackupTriggerCm, 1.5);
   assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_TRIGGER', seq: 100, args: { backupCm: 0.5 } }));
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_TRIGGER', seq: 99, args: { backupCm: 1.25 } }));
   assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_TRIGGER', seq: 101, args: { backupCm: 31 } }));
+
+  const backupDistance = await mock.sendCommand('SET_BACKUP_DISTANCE', { distanceCm: 7.5 });
+  assert.equal(backupDistance.ok, true);
+  assert.equal(backupDistance.ack.code, 'BACKUP_DISTANCE_OK');
+  assert.equal(mock.device.obstacleBackupDistanceCm, 7.5);
+  assert.equal(events.filter((e) => e.type === 'rx' && e.parsed?.type === 'telemetry').at(-1).parsed.obstacleBackupDistanceCm, 7.5);
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_DISTANCE', seq: 102, args: { distanceCm: 1.5 } }));
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_DISTANCE', seq: 103, args: { distanceCm: 19 } }));
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_DISTANCE', seq: 104, args: { distanceCm: 2.25 } }));
 
   // Duplicate cmdId rejected
   const dup = await mock.sendCommand('PING', {}, { cmdId: ping.cmdId });
@@ -391,6 +404,10 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('if (gPoseCorrectionPending)'), 'Generated firmware must apply queued corrections at the turn boundary');
   assert.ok(espGen.code.includes('BACKUP_STOP_MS'), 'Generated firmware must stop and settle before obstacle reverse');
   assert.ok(espGen.code.includes('gBackupDistanceCm >= BACKUP_MIN_DISTANCE_CM'), 'Reverse must cover a minimum measured travel distance before resuming');
+  assert.ok(espGen.code.includes('gBackupDistanceCm >= gBackupTargetCm'), 'Reverse must meet the configurable target distance before resuming');
+  assert.ok(espGen.code.includes('BACKUP_DISTANCE_CM_DEFAULT = 5.0f'), 'Generated firmware must initialize the reverse travel target from configuration');
+  assert.ok(espGen.code.includes('obstacleBackupDistanceCm') && espGen.code.includes('backupDistanceCm'), 'Telemetry must report reverse target and estimated distance progress');
+  assert.ok(espGen.code.includes('SET_BACKUP_DISTANCE'), 'Generated firmware must accept live reverse-distance updates');
   assert.ok(espGen.code.includes('gBackupClearHits >= BACKUP_CLEAR_HITS_REQUIRED'), 'Reverse must require multiple front clearance samples');
   assert.ok(espGen.code.includes('gFrontRange.rawCm >= BACKUP_CLEAR_CM'), 'Backup must finish only while the latest raw front echo confirms clearance');
   assert.ok(espGen.code.includes('if (gFrontRange.rawCm <= gStopObsCm)'), 'Emergency obstacle detection must use the latest raw front echo and live threshold');
@@ -399,6 +416,7 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_BACKUP || gState == NAV_MANUAL'), 'Generated firmware must reject threshold changes while moving or backing up');
   assert.ok(espGen.code.includes('stopCm < 1.0f || stopCm > 50.0f'), 'Generated firmware must allow halt settings below 5 cm while retaining a 1 cm lower bound');
   assert.ok(espGen.code.includes('backupCm < 1.0f || backupCm > 30.0f'), 'Generated firmware must allow reverse-trigger settings below 5 cm');
+  assert.ok(espGen.code.includes('fabsf(distanceCm * 2.0f - roundf(distanceCm * 2.0f))'), 'Generated firmware must enforce half-centimetre reverse-distance increments');
   assert.ok(espGen.code.includes('if (gUsSlot == 0 || gUsSlot == 2)'), 'Front ultrasonic sensor must receive twice the scan priority of each side sensor');
   assert.ok(espGen.code.includes('gUsSlot = (gUsSlot + 1U) % 4U'), 'Triple ultrasonic schedule must use a four-slot front-priority cycle');
   assert.ok(espGen.code.includes('gObsHits = 5'), 'A single valid front reading inside the safety envelope must trigger immediate obstacle protection');

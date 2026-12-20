@@ -868,6 +868,8 @@ export class MockMqttTransport extends BaseTransportAdapter {
       frontCm: 46.0,
       obstacleStopCm: 16.0,
       obstacleBackupTriggerCm: 5.0,
+      obstacleBackupDistanceCm: 5.0,
+      backupDistanceCm: 0.0,
       stageIndex: 0,
       stageCount: 0,
       postBackupProbe: false,
@@ -1079,7 +1081,7 @@ export class MockMqttTransport extends BaseTransportAdapter {
         return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before changing the ultrasonic halt distance.') };
       }
       const stopCm = Number(args?.stopCm);
-      if (!Number.isFinite(stopCm) || stopCm < 1 || stopCm > 50) {
+      if (!Number.isFinite(stopCm) || stopCm < 1 || stopCm > 50 || Math.abs(stopCm * 2 - Math.round(stopCm * 2)) > 1e-6) {
         return { ok: false, error: 'INVALID_OBSTACLE_STOP', ack: this.#emitAck(cmdId, cmd, false, 'INVALID_OBSTACLE_STOP', 'stopCm must be in [1, 50].') };
       }
       d.obstacleStopCm = Number(stopCm.toFixed(1));
@@ -1091,12 +1093,24 @@ export class MockMqttTransport extends BaseTransportAdapter {
         return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before changing the reverse trigger distance.') };
       }
       const backupCm = Number(args?.backupCm);
-      if (!Number.isFinite(backupCm) || backupCm < 1 || backupCm > 30) {
+      if (!Number.isFinite(backupCm) || backupCm < 1 || backupCm > 30 || Math.abs(backupCm * 2 - Math.round(backupCm * 2)) > 1e-6) {
         return { ok: false, error: 'INVALID_BACKUP_TRIGGER', ack: this.#emitAck(cmdId, cmd, false, 'INVALID_BACKUP_TRIGGER', 'backupCm must be in [1, 30].') };
       }
       d.obstacleBackupTriggerCm = Number(backupCm.toFixed(1));
       this.#emitTelemetry();
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'BACKUP_TRIGGER_OK', `Reverse trigger set to ${d.obstacleBackupTriggerCm.toFixed(1)} cm.`) };
+    }
+    if (cmd === 'SET_BACKUP_DISTANCE') {
+      if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'BACKUP' || d.navState === 'MANUAL') {
+        return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before changing the reverse travel distance.') };
+      }
+      const distanceCm = Number(args?.distanceCm);
+      if (!Number.isFinite(distanceCm) || distanceCm < 2 || distanceCm > 18 || Math.abs(distanceCm * 2 - Math.round(distanceCm * 2)) > 1e-6) {
+        return { ok: false, error: 'INVALID_BACKUP_DISTANCE', ack: this.#emitAck(cmdId, cmd, false, 'INVALID_BACKUP_DISTANCE', 'distanceCm must be in [2, 18].') };
+      }
+      d.obstacleBackupDistanceCm = Number(distanceCm.toFixed(1));
+      this.#emitTelemetry();
+      return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'BACKUP_DISTANCE_OK', `Reverse travel target set to ${d.obstacleBackupDistanceCm.toFixed(1)} cm.`) };
     }
     if (cmd === 'SET_TUNING') {
       if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'MANUAL') {
@@ -1259,6 +1273,8 @@ export class MockMqttTransport extends BaseTransportAdapter {
       frontCm: Number(d.frontCm.toFixed(1)),
       obstacleStopCm: Number((d.obstacleStopCm ?? 16).toFixed(1)),
       obstacleBackupTriggerCm: Number((d.obstacleBackupTriggerCm ?? 5).toFixed(1)),
+      obstacleBackupDistanceCm: Number((d.obstacleBackupDistanceCm ?? 5).toFixed(1)),
+      backupDistanceCm: Number((d.backupDistanceCm ?? 0).toFixed(1)),
       stageIndex: d.stageIndex ?? 0,
       stageCount: d.stageCount ?? d.activeMission?.waypoints?.length ?? 0,
       postBackupProbe: d.postBackupProbe === true,

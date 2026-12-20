@@ -375,6 +375,8 @@ await test('16. Physical robot profile: ESP32 DevKit + L293D + 3x HC-SR04 round-
   assert.ok(gen.code.includes('PIN_US_R_ECHO = 4'));
   assert.ok(gen.code.includes('obstacleStopCm'), 'Generated MQTT telemetry must report the live obstacle halt threshold');
   assert.ok(gen.code.includes('SET_BACKUP_TRIGGER'), 'Generated MQTT firmware must accept the independent reverse trigger setting');
+  assert.ok(gen.code.includes('SET_BACKUP_DISTANCE'), 'Generated MQTT firmware must accept a live reverse travel target');
+  assert.ok(gen.code.includes('gBackupTargetCm'), 'Generated firmware must enforce the configured reverse travel target');
   assert.ok(gen.code.includes('gBackupTriggerCm'), 'Generated firmware must keep the reverse trigger separate from the halt threshold');
   assert.ok(gen.code.includes('gStageIndex') && gen.code.includes('stageIndex') && gen.code.includes('stageCount'), 'Generated firmware must track and report sequential mission stages');
   assert.ok(gen.code.includes('gFrontRange.rawCm <= gBackupTriggerCm'), 'A front obstacle must trigger backup at the independent reverse threshold');

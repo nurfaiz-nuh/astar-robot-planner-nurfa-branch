@@ -69,6 +69,8 @@ const float STOP_OBS_CM_DEFAULT = 16.0f;
 float gStopObsCm = STOP_OBS_CM_DEFAULT; // Hard halt during the final straight stage
 const float BACKUP_TRIGGER_CM_DEFAULT = 5.0f;
 float gBackupTriggerCm = BACKUP_TRIGGER_CM_DEFAULT; // Live-tunable via MQTT SET_BACKUP_TRIGGER
+const float BACKUP_DISTANCE_CM_DEFAULT = 5.0f;
+float gBackupTargetCm = BACKUP_DISTANCE_CM_DEFAULT; // Requested reverse travel before clearance may complete
 const float FRONT_TURN_CM = 14.0f;  // Primary front-wall trigger distance before turning (cm)
 const float OPEN_SIDE_CM  = 25.0f;  // Side ultrasonic opening threshold for turn-assist (cm)
 const float SIDE_ASSIST_MAX_CM = 18.0f; // Max extra distance to wait for ultrasonic trigger (cm)
@@ -793,7 +795,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       return;
     }
     float stopCm = 0.0f;
-    if (!extractJsonFloat(msg, "stopCm", stopCm) || !isfinite(stopCm) || stopCm < 1.0f || stopCm > 50.0f) {
+    if (!extractJsonFloat(msg, "stopCm", stopCm) || !isfinite(stopCm) || stopCm < 1.0f || stopCm > 50.0f || fabsf(stopCm * 2.0f - roundf(stopCm * 2.0f)) > 0.001f) {
       publishAck(cmdId, cmd, false, "INVALID_OBSTACLE_STOP", "stopCm must be in [1, 50]");
       return;
     }
@@ -808,7 +810,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       return;
     }
     float backupCm = 0.0f;
-    if (!extractJsonFloat(msg, "backupCm", backupCm) || !isfinite(backupCm) || backupCm < 1.0f || backupCm > 30.0f) {
+    if (!extractJsonFloat(msg, "backupCm", backupCm) || !isfinite(backupCm) || backupCm < 1.0f || backupCm > 30.0f || fabsf(backupCm * 2.0f - roundf(backupCm * 2.0f)) > 0.001f) {
       publishAck(cmdId, cmd, false, "INVALID_BACKUP_TRIGGER", "backupCm must be in [1, 30]");
       return;
     }
@@ -817,6 +819,21 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     snprintf(backupMsg, sizeof(backupMsg), "Reverse trigger set to %.1f cm", gBackupTriggerCm);
     Serial.println(backupMsg);
     publishAck(cmdId, cmd, true, "BACKUP_TRIGGER_OK", backupMsg);
+  } else if (strcmp(cmd, "SET_BACKUP_DISTANCE") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_BACKUP || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before changing reverse travel distance");
+      return;
+    }
+    float distanceCm = 0.0f;
+    if (!extractJsonFloat(msg, "distanceCm", distanceCm) || !isfinite(distanceCm) || distanceCm < 2.0f || distanceCm > 18.0f || fabsf(distanceCm * 2.0f - roundf(distanceCm * 2.0f)) > 0.001f) {
+      publishAck(cmdId, cmd, false, "INVALID_BACKUP_DISTANCE", "distanceCm must be in [2, 18]");
+      return;
+    }
+    gBackupTargetCm = distanceCm;
+    char distanceMsg[72];
+    snprintf(distanceMsg, sizeof(distanceMsg), "Reverse travel target set to %.1f cm", gBackupTargetCm);
+    Serial.println(distanceMsg);
+    publishAck(cmdId, cmd, true, "BACKUP_DISTANCE_OK", distanceMsg);
   } else if (strcmp(cmd, "SET_TUNING") == 0) {
     if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
       publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before updating motor tuning");
@@ -1205,7 +1222,7 @@ void loop() {
         // Let the chassis settle before changing motor direction.
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
-      } else if (gBackupDistanceCm >= BACKUP_MIN_DISTANCE_CM && gBackupClearHits >= BACKUP_CLEAR_HITS_REQUIRED && ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) && gFrontRange.rawCm >= BACKUP_CLEAR_CM) {
+      } else if (gBackupDistanceCm >= BACKUP_MIN_DISTANCE_CM && gBackupDistanceCm >= gBackupTargetCm && gBackupClearHits >= BACKUP_CLEAR_HITS_REQUIRED && ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) && gFrontRange.rawCm >= BACKUP_CLEAR_CM) {
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
         gObsHits = 0;
@@ -1493,16 +1510,16 @@ void loop() {
     int32_t encR = hal::readAtomicInt32(&gTicksR);
 #if HAS_TRIPLE_ULTRASONIC
     snprintf(tel, sizeof(tel),
-             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"leftCm\":%.1f,\"frontCm\":%.1f,\"obstacleStopCm\":%.1f,\"obstacleBackupTriggerCm\":%.1f,\"stageIndex\":%u,\"stageCount\":%u,\"postBackupProbe\":%s,\"rightCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
+             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"leftCm\":%.1f,\"frontCm\":%.1f,\"obstacleStopCm\":%.1f,\"obstacleBackupTriggerCm\":%.1f,\"obstacleBackupDistanceCm\":%.1f,\"backupDistanceCm\":%.1f,\"stageIndex\":%u,\"stageCount\":%u,\"postBackupProbe\":%s,\"rightCm\":%.1f,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
-             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gStopObsCm, gBackupTriggerCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gStopObsCm, gBackupTriggerCm, gBackupTargetCm, gBackupDistanceCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #else
     snprintf(tel, sizeof(tel),
-             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"frontCm\":%.1f,\"obstacleStopCm\":%.1f,\"obstacleBackupTriggerCm\":%.1f,\"stageIndex\":%u,\"stageCount\":%u,\"postBackupProbe\":%s,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
+             "{\"v\":\"%s\",\"tMs\":%lu,\"mcu\":\"%s\",\"board\":\"%s\",\"fwVersion\":\"%s\",\"xCm\":%.1f,\"yCm\":%.1f,\"yawDeg\":%.1f,\"frontCm\":%.1f,\"obstacleStopCm\":%.1f,\"obstacleBackupTriggerCm\":%.1f,\"obstacleBackupDistanceCm\":%.1f,\"backupDistanceCm\":%.1f,\"stageIndex\":%u,\"stageCount\":%u,\"postBackupProbe\":%s,\"lPwm\":%d,\"rPwm\":%d,\"encLeftTicks\":%ld,\"encRightTicks\":%ld,\"imuOk\":%s,\"navState\":\"%s\",\"armed\":%s,\"fault\":\"%s\",\"missionId\":\"%s\",\"dataSource\":\"mqtt_hardware\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
-             gPosX, gPosY, gYawDeg, gFrontCm, gStopObsCm, gBackupTriggerCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gLastLPwm, gLastRPwm, (long)encL, (long)encR,
+             gPosX, gPosY, gYawDeg, gFrontCm, gStopObsCm, gBackupTriggerCm, gBackupTargetCm, gBackupDistanceCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #endif
