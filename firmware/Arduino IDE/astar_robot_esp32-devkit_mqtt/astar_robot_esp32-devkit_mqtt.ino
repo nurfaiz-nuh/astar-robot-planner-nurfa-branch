@@ -96,7 +96,9 @@ const float    STRAIGHT_CM_PER_SEC = 28.0f; // Default measured: 7 cm per 250 ms
 float          gStraightCmPerSec   = STRAIGHT_CM_PER_SEC; // Live-tunable via MQTT SET_SPEED
 const float TURN_SCALE      = 0.50f;  // Linear turn PWM ratio relative to cruise PWM
 const float TURN_SLOW_DEG   = 22.0f;  // Enter pulse-and-coast braking zone below this error (deg)
-const float TURN_TOL_DEG    = 5.0f;   // Stop turning cleanly inside this tolerance (deg)
+const float TURN_TOL_DEG    = 4.0f;   // Require a tighter final heading before advancing
+const float TURN_BRAKE_LOOKAHEAD_SEC = 0.10f; // Predict coast angle from measured yaw rate
+const float TURN_RATE_SETTLE_DPS = 8.0f;     // Heading must be nearly stationary before advancing
 const int16_t TURN_MIN_PWM  = 75;     // Sustaining PWM after breakaway
 const int16_t TURN_MAX_PWM  = 98;
 // Runtime motor & turn tuning (live-tunable via MQTT SET_TUNING without re-flashing)
@@ -107,7 +109,7 @@ int16_t gTurnMinPwm = TURN_MIN_PWM;
 int16_t gTurnMaxPwm = TURN_MAX_PWM;
 const uint32_t TURN_PULSE_ON_MS  = 28UL;
 const uint32_t TURN_PULSE_OFF_MS = 70UL;
-const uint32_t TURN_SETTLE_MS    = 120UL;
+const uint32_t TURN_SETTLE_MS    = 180UL;
 uint32_t gTurnPulseMs = 0;
 bool gTurnPulseActive = false;
 uint32_t gTurnSettleMs = 0;
@@ -1086,7 +1088,11 @@ void loop() {
     }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
-      if (fabsf(err) <= TURN_TOL_DEG) {
+      // Predict where the chassis will point after motor torque is removed.
+      // Using measured angular velocity prevents the fixed-pulse controller from
+      // waiting until the current yaw is already at the target before braking.
+      float predictedErr = wrapDeg(err - gYawRateDps * TURN_BRAKE_LOOKAHEAD_SEC);
+      if (fabsf(err) <= TURN_TOL_DEG && fabsf(gYawRateDps) <= TURN_RATE_SETTLE_DPS) {
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
         gTurnPulseActive = false;
@@ -1115,40 +1121,51 @@ void loop() {
         }
       } else {
         gTurnSettleMs = 0;
-        int8_t dir = (err > 0.0f) ? 1 : -1;
-        float absErr = fabsf(err);
-        if (absErr < gTurnBestErr - 1.0f) {
-          gTurnBestErr = absErr;
+        float absErr = fabsf(predictedErr);
+        if (absErr <= TURN_TOL_DEG) {
+          // Predicted coast angle is already within tolerance: coast, don't
+          // counter-steer against momentum. Resume only if the prediction drifts.
+          setMotors(0, 0);
+          gLastLPwm = 0; gLastRPwm = 0;
+          gTurnPulseActive = false;
+          gTurnStallBoost = 0;
+          gTurnBestErr = 180.0f;
           gTurnStallMs = nowMs;
-        } else if (nowMs - gTurnStallMs >= 350UL) {
-          int16_t maxBoostCap = (int16_t)constrain(max((int)gKickPwm, (int)gTurnMaxPwm) - (int)gTurnMinPwm, 0, 255);
-          if (gTurnStallBoost < maxBoostCap) gTurnStallBoost = (int16_t)min((int)gTurnStallBoost + 15, (int)maxBoostCap);
-          gTurnStallMs = nowMs;
-        }
-        if (absErr > TURN_SLOW_DEG) {
-          // Far from target: smooth linear PWM scaled by gTurnScale (+ anti-stall boost if stuck)
-          float frac = constrain((absErr - TURN_SLOW_DEG) / 68.0f, 0.0f, 1.0f);
-          int16_t maxScaled = (int16_t)constrain((float)MAX_PWM * gTurnScale, (float)gTurnMinPwm, (float)gTurnMaxPwm);
-          int16_t p = (int16_t)constrain((int)(gTurnMinPwm + frac * (float)(maxScaled - gTurnMinPwm)) + (int)gTurnStallBoost, 0, 255);
-          gLastLPwm = -dir * p; gLastRPwm = dir * p;
-          setMotors(gLastLPwm, gLastRPwm);
-          gTurnPulseActive = true;
-          gTurnPulseMs = nowMs;
         } else {
-          // Near target: pulse-and-coast with anti-stall boost (breaks stiction on undershoot)
-          uint32_t onMs = TURN_PULSE_ON_MS + ((gTurnStallBoost > 0) ? 18UL : 0UL);
-          uint32_t waitMs = gTurnPulseActive ? onMs : TURN_PULSE_OFF_MS;
-          if (nowMs - gTurnPulseMs >= waitMs) {
-            gTurnPulseActive = !gTurnPulseActive;
+          int8_t dir = (predictedErr > 0.0f) ? 1 : -1;
+          if (absErr < gTurnBestErr - 1.0f) {
+            gTurnBestErr = absErr;
+            gTurnStallMs = nowMs;
+          } else if (nowMs - gTurnStallMs >= 350UL) {
+            int16_t maxBoostCap = (int16_t)constrain(max((int)gKickPwm, (int)gTurnMaxPwm) - (int)gTurnMinPwm, 0, 255);
+            if (gTurnStallBoost < maxBoostCap) gTurnStallBoost = (int16_t)min((int)gTurnStallBoost + 15, (int)maxBoostCap);
+            gTurnStallMs = nowMs;
+          }
+          if (absErr > TURN_SLOW_DEG) {
+            // Far from target: smooth linear PWM scaled by gTurnScale (+ anti-stall boost if stuck)
+            float frac = constrain((absErr - TURN_SLOW_DEG) / 68.0f, 0.0f, 1.0f);
+            int16_t maxScaled = (int16_t)constrain((float)MAX_PWM * gTurnScale, (float)gTurnMinPwm, (float)gTurnMaxPwm);
+            int16_t p = (int16_t)constrain((int)(gTurnMinPwm + frac * (float)(maxScaled - gTurnMinPwm)) + (int)gTurnStallBoost, 0, 255);
+            gLastLPwm = -dir * p; gLastRPwm = dir * p;
+            setMotors(gLastLPwm, gLastRPwm);
+            gTurnPulseActive = true;
             gTurnPulseMs = nowMs;
-          }
-          if (gTurnPulseActive) {
-            int16_t pulsePwm = (int16_t)constrain((int)gTurnMinPwm + (int)gTurnStallBoost, 0, max((int)gKickPwm, (int)gTurnMaxPwm));
-            gLastLPwm = -dir * pulsePwm; gLastRPwm = dir * pulsePwm;
           } else {
-            gLastLPwm = 0; gLastRPwm = 0;
+            // Near target: pulse-and-coast, now driven by predicted rather than raw yaw error.
+            uint32_t onMs = TURN_PULSE_ON_MS + ((gTurnStallBoost > 0) ? 18UL : 0UL);
+            uint32_t waitMs = gTurnPulseActive ? onMs : TURN_PULSE_OFF_MS;
+            if (nowMs - gTurnPulseMs >= waitMs) {
+              gTurnPulseActive = !gTurnPulseActive;
+              gTurnPulseMs = nowMs;
+            }
+            if (gTurnPulseActive) {
+              int16_t pulsePwm = (int16_t)constrain((int)gTurnMinPwm + (int)gTurnStallBoost, 0, max((int)gKickPwm, (int)gTurnMaxPwm));
+              gLastLPwm = -dir * pulsePwm; gLastRPwm = dir * pulsePwm;
+            } else {
+              gLastLPwm = 0; gLastRPwm = 0;
+            }
+            setMotors(gLastLPwm, gLastRPwm);
           }
-          setMotors(gLastLPwm, gLastRPwm);
         }
       }
     } else if (gState == NAV_MOVING) {

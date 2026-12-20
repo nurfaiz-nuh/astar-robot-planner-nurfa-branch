@@ -356,6 +356,9 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('BACKUP_STOP_MS + BACKUP_MAX_MS'), 'Generated firmware must enforce a bounded reverse window');
   assert.ok(espGen.code.includes('gMoveDistanceCm'), 'Generated time-based odometry must account for commanded-speed distance');
   assert.ok(espGen.code.includes('FINAL_BRAKE_DISTANCE_CM'), 'Generated firmware must ramp down before each waypoint and the final goal');
+  assert.ok(espGen.code.includes('TURN_BRAKE_LOOKAHEAD_SEC'), 'Generated firmware must predict coast angle from measured yaw rate');
+  assert.ok(espGen.code.includes('predictedErr = wrapDeg(err - gYawRateDps * TURN_BRAKE_LOOKAHEAD_SEC)'), 'Turn control must brake using predicted heading rather than raw yaw error');
+  assert.ok(espGen.code.includes('TURN_RATE_SETTLE_DPS'), 'Generated firmware must wait for angular velocity to settle before advancing');
   assert.ok(espGen.code.includes('gOdoPrevL = hal::readAtomicInt32(&gTicksL)'), 'Pose correction must reset encoder integration baselines');
   assert.ok(!espGen.code.includes('setInsecure('), 'Production firmware must NEVER call setInsecure()');
 
