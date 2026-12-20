@@ -1469,6 +1469,14 @@ export class HardwareWorkspaceController {
     return adapter.sendCommand('SET_POSE', { xCm: x, yCm: y });
   }
 
+  async sendPoseCorrection(dxCm, dyCm) {
+    const adapter = this.#getActiveMqttAdapter();
+    if (!adapter) return { ok: false, skipped: true, error: 'Live MQTT transport is not active.' };
+    const dx = Number(Number(dxCm).toFixed(2));
+    const dy = Number(Number(dyCm).toFixed(2));
+    return adapter.sendCommand('QUEUE_POSE_CORRECTION', { dxCm: dx, dyCm: dy }, { ttlMs: 2500, ackTimeoutMs: 1200 });
+  }
+
   getDiagnostics() {
     const activeMqtt = this.#getActiveMqttAdapter();
     return {

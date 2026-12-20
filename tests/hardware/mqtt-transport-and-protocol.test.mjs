@@ -87,6 +87,10 @@ await test('2. Command serialization, QoS rules, and no-retain enforcement on /c
   assert.throws(() => createCommandEnvelope({ cmd: 'FLY_AWAY', seq: 1 }));
   assert.throws(() => createCommandEnvelope({ cmd: 'ARM', seq: 0 }));
   assert.throws(() => createCommandEnvelope({ cmd: 'MISSION_BEGIN', seq: 1, args: {} }));
+  const correctionEnvelope = createCommandEnvelope({ cmd: 'QUEUE_POSE_CORRECTION', seq: 2, args: { dxCm: -3, dyCm: 0 } });
+  assert.equal(correctionEnvelope.cmd, 'QUEUE_POSE_CORRECTION');
+  assert.throws(() => createCommandEnvelope({ cmd: 'QUEUE_POSE_CORRECTION', seq: 3, args: { dxCm: 9, dyCm: 0 } }));
+  assert.throws(() => createCommandEnvelope({ cmd: 'QUEUE_POSE_CORRECTION', seq: 4, args: { dxCm: 0, dyCm: 0 } }));
 
   const cmdOpts = getPublishOptionsForTopic('cmd');
   assert.equal(cmdOpts.qos, 1);
@@ -198,6 +202,18 @@ await test('5. Mock MQTT transport: lifecycle, ACK, duplicate/expired rejection,
   assert.equal(mock.device.lPwm, 180);
   assert.equal(mock.device.rPwm, 180);
   assert.equal((await mock.sendCommand('GO')).ok, true);
+  const correctionWhileMoving = await mock.sendCommand('QUEUE_POSE_CORRECTION', { dxCm: -3, dyCm: 0 });
+  assert.equal(correctionWhileMoving.ok, false);
+  assert.equal(correctionWhileMoving.ack.code, 'NOT_TURNING');
+  mock.device.navState = 'TURNING';
+  const queuedCorrection = await mock.sendCommand('QUEUE_POSE_CORRECTION', { dxCm: -3, dyCm: 0 });
+  assert.equal(queuedCorrection.ok, true);
+  assert.equal(queuedCorrection.ack.code, 'CORRECTION_QUEUED');
+  assert.deepEqual(mock.device.pendingPoseCorrection, { dxCm: -3, dyCm: 0 });
+  const duplicateCorrection = await mock.sendCommand('QUEUE_POSE_CORRECTION', { dxCm: -2, dyCm: 0 });
+  assert.equal(duplicateCorrection.ok, false);
+  assert.equal(duplicateCorrection.ack.code, 'CORRECTION_PENDING');
+  mock.device.navState = 'MOVING';
   const overwriteBlocked = await mock.transferMission({ waypoints: planResult.wp, startPose: { x: 109, y: 15, yawDeg: 180 } });
   assert.equal(overwriteBlocked.ok, false);
 
@@ -333,6 +349,9 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('#include <PubSubClient.h>'));
   assert.ok(espGen.code.includes('setCACert(ASTAR_EMQX_CA_CERT)'));
   assert.ok(espGen.code.includes('nowMs >= gLastHostMs'), 'Must guard uint32 underflow on host timeout');
+  assert.ok(espGen.code.includes('QUEUE_POSE_CORRECTION'), 'Generated firmware must accept bounded wall-reference corrections');
+  assert.ok(espGen.code.includes('if (gPoseCorrectionPending)'), 'Generated firmware must apply queued corrections at the turn boundary');
+  assert.ok(espGen.code.includes('gOdoPrevL = hal::readAtomicInt32(&gTicksL)'), 'Pose correction must reset encoder integration baselines');
   assert.ok(!espGen.code.includes('setInsecure('), 'Production firmware must NEVER call setInsecure()');
 
   // Serial transport still conforms to common transport contract

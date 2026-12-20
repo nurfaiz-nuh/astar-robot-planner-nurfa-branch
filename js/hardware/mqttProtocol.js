@@ -38,6 +38,7 @@ export const MQTT_COMMANDS = Object.freeze([
   'SET_SPEED',
   'SET_TUNING',
   'SET_POSE',
+  'QUEUE_POSE_CORRECTION',
   'MANUAL',
   'MISSION_BEGIN',
   'MISSION_CHUNK',
@@ -202,6 +203,12 @@ export function validateCommandArgs(cmd, args = {}) {
     const y = Number(args.yCm);
     if (!Number.isFinite(x) || x < 0 || x > 122 || !Number.isFinite(y) || y < 0 || y > 122) {
       return { ok: false, error: 'SET_POSE requires finite args.xCm and args.yCm in [0, 122].' };
+    }
+  } else if (cmd === 'QUEUE_POSE_CORRECTION') {
+    const dx = Number(args.dxCm);
+    const dy = Number(args.dyCm);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.hypot(dx, dy) < 0.5 || Math.hypot(dx, dy) > 8) {
+      return { ok: false, error: 'QUEUE_POSE_CORRECTION requires a finite non-zero delta with magnitude <= 8 cm.' };
     }
   } else if (cmd === 'MANUAL') {
     if (!Number.isInteger(args.lPwm) || args.lPwm < -255 || args.lPwm > 255) {

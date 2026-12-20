@@ -876,7 +876,8 @@ export class MockMqttTransport extends BaseTransportAdapter {
       armed: false,
       fault: 'NONE',
       activeMission: null,
-      stagingMission: null
+      stagingMission: null,
+      pendingPoseCorrection: null
     };
 
     this.onEvent({
@@ -1081,6 +1082,16 @@ export class MockMqttTransport extends BaseTransportAdapter {
       };
       const t = d.tuning;
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'TUNING_OK', `kick=${t.kickPwm} cruise=${t.cruisePwm} scale=${t.turnScale} turn=${t.turnMinPwm}-${t.turnMaxPwm}`) };
+    }
+    if (cmd === 'QUEUE_POSE_CORRECTION') {
+      if (d.navState !== 'TURNING') {
+        return { ok: false, error: 'NOT_TURNING', ack: this.#emitAck(cmdId, cmd, false, 'NOT_TURNING', 'Pose correction is accepted only during a navigation pivot.') };
+      }
+      if (d.pendingPoseCorrection) {
+        return { ok: false, error: 'CORRECTION_PENDING', ack: this.#emitAck(cmdId, cmd, false, 'CORRECTION_PENDING', 'A pose correction is already queued for this turn.') };
+      }
+      d.pendingPoseCorrection = { dxCm: Number(args.dxCm), dyCm: Number(args.dyCm) };
+      return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'CORRECTION_QUEUED', 'Pose correction queued for the next straight segment.') };
     }
     if (cmd === 'SET_POSE') {
       if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'MANUAL') {

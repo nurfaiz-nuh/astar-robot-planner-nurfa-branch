@@ -316,6 +316,8 @@ NavState gState = NAV_DISARMED;
 SafetyFault gFault = FAULT_NONE;
 bool gArmed = false;
 float gPosX = START_X_CM, gPosY = START_Y_CM;
+bool gPoseCorrectionPending = false;
+float gPoseCorrectionDx = 0.0f, gPoseCorrectionDy = 0.0f;
 uint8_t gWpIdx = 0;
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 int32_t gSegStartL = 0, gSegStartR = 0;
@@ -414,6 +416,8 @@ void safeStop(SafetyFault f) {
   hal::writeDigital(PIN_MOTOR_STBY, false);
 #endif
   gLastLPwm = 0; gLastRPwm = 0;
+  gPoseCorrectionPending = false;
+  gPoseCorrectionDx = 0.0f; gPoseCorrectionDy = 0.0f;
   gArmed = false;
   if (f != FAULT_NONE) { gFault = f; gState = NAV_FAULT_STOP; publishEvent("SAFETY_STOP", faultName(f)); }
   else { gState = NAV_DISARMED; }
@@ -683,6 +687,25 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     snprintf(tMsg, sizeof(tMsg), "kick=%d cruise=%d scale=%.2f turn=%d-%d", gKickPwm, gCruisePwm, gTurnScale, gTurnMinPwm, gTurnMaxPwm);
     Serial.println(tMsg);
     publishAck(cmdId, cmd, true, "TUNING_OK", tMsg);
+  } else if (strcmp(cmd, "QUEUE_POSE_CORRECTION") == 0) {
+    if (gState != NAV_TURNING) {
+      publishAck(cmdId, cmd, false, "NOT_TURNING", "Pose correction is accepted only during a navigation pivot");
+      return;
+    }
+    if (gPoseCorrectionPending) {
+      publishAck(cmdId, cmd, false, "CORRECTION_PENDING", "A pose correction is already queued for this turn");
+      return;
+    }
+    float dx = 0.0f, dy = 0.0f;
+    if (!extractJsonFloat(msg, "dxCm", dx) || !extractJsonFloat(msg, "dyCm", dy) ||
+        !isfinite(dx) || !isfinite(dy) || hypotf(dx, dy) < 0.5f || hypotf(dx, dy) > 8.0f) {
+      publishAck(cmdId, cmd, false, "INVALID_CORRECTION", "Pose correction delta magnitude must be in (0.5, 8] cm");
+      return;
+    }
+    gPoseCorrectionDx = dx;
+    gPoseCorrectionDy = dy;
+    gPoseCorrectionPending = true;
+    publishAck(cmdId, cmd, true, "CORRECTION_QUEUED", "Pose correction queued for the next straight segment");
   } else if (strcmp(cmd, "SET_POSE") == 0) {
     if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
       publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before syncing pose");
@@ -1049,6 +1072,15 @@ void loop() {
         if (gTurnSettleMs == 0) gTurnSettleMs = nowMs;
         if (nowMs - gTurnSettleMs >= TURN_SETTLE_MS) {
           gTurnSettleMs = 0;
+          if (gPoseCorrectionPending) {
+            gPosX = constrain(gPosX + gPoseCorrectionDx, 0.0f, 122.0f);
+            gPosY = constrain(gPosY + gPoseCorrectionDy, 0.0f, 122.0f);
+            gPoseCorrectionPending = false;
+            gPoseCorrectionDx = 0.0f; gPoseCorrectionDy = 0.0f;
+            publishEvent("POSE_CORRECTED", "Front ultrasonic mapped-wall reference");
+          }
+          gOdoPrevL = hal::readAtomicInt32(&gTicksL);
+          gOdoPrevR = hal::readAtomicInt32(&gTicksR);
           gSegStartL = hal::readAtomicInt32(&gTicksL);
           gSegStartR = hal::readAtomicInt32(&gTicksR);
           resetStraightPid();
