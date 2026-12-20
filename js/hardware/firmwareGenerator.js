@@ -590,7 +590,8 @@ const float KD_ENC = 0.30f;
 const int16_t  KICK_PWM         = 100;   // Breakaway pulse PWM to overcome static deadband
 const uint32_t KICK_MS          = 60UL;  // Breakaway pulse duration from standstill
 const int16_t  DRIVE_CRUISE_PWM = 85;    // Straight cruise PWM after kickstart (slow & safe)
-const float    STRAIGHT_CM_PER_SEC = 28.0f; // Measured: 7 cm per 250 ms at PWM 85
+const float    STRAIGHT_CM_PER_SEC = 28.0f; // Default measured: 7 cm per 250 ms at PWM 85
+float          gStraightCmPerSec   = STRAIGHT_CM_PER_SEC; // Live-tunable via MQTT SET_SPEED
 const float TURN_SCALE      = 0.50f;  // Linear turn PWM ratio relative to cruise PWM
 const float TURN_SLOW_DEG   = 22.0f;  // Enter pulse-and-coast braking zone below this error (deg)
 const float TURN_TOL_DEG    = 5.0f;   // Stop turning cleanly inside this tolerance (deg)
@@ -825,7 +826,7 @@ void updateOdometry(uint32_t nowMs) {
   gOdoPrevL = curL;
   gOdoPrevR = curR;
   if (gState == NAV_MOVING) {
-    float ds = STRAIGHT_CM_PER_SEC * dtSec;
+    float ds = gStraightCmPerSec * dtSec;
     float rad = gYawDeg * 0.01745329f;
     gPosX += ds * cosf(rad);
     gPosY += ds * sinf(rad);
@@ -946,6 +947,17 @@ bool extractJsonInt64(const char* json, const char* key, int64_t& out) {
   while (*p == ' ') p++;
   if (!(*p == '-' || (*p >= '0' && *p <= '9'))) return false;
   out = strtoll(p, nullptr, 10);
+  return true;
+}
+
+bool extractJsonFloat(const char* json, const char* key, float& out) {
+  char pat[32]; snprintf(pat, sizeof(pat), "\\"%s\\":", key);
+  const char* p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  while (*p == ' ') p++;
+  if (!(*p == '-' || *p == '.' || (*p >= '0' && *p <= '9'))) return false;
+  out = strtof(p, nullptr);
   return true;
 }
 
@@ -1110,6 +1122,21 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
     gOdoPrevL = 0;
     gOdoPrevR = 0;
     publishAck(cmdId, cmd, true, "ENC_RESET", "Encoder ticks reset to 0");
+  } else if (strcmp(cmd, "SET_SPEED") == 0) {
+    if (gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_MANUAL) {
+      publishAck(cmdId, cmd, false, "ROBOT_MOVING", "Stop robot before changing straight speed");
+      return;
+    }
+    float spd = 0.0f;
+    if (!extractJsonFloat(msg, "cmPerSec", spd) || !isfinite(spd) || spd < 5.0f || spd > 120.0f) {
+      publishAck(cmdId, cmd, false, "INVALID_SPEED", "cmPerSec must be in [5, 120]");
+      return;
+    }
+    gStraightCmPerSec = spd;
+    char spdMsg[64];
+    snprintf(spdMsg, sizeof(spdMsg), "Straight speed set to %.1f cm/s", gStraightCmPerSec);
+    Serial.println(spdMsg);
+    publishAck(cmdId, cmd, true, "SPEED_OK", spdMsg);
   } else if (strcmp(cmd, "MANUAL") == 0) {
     if (!gArmed || gFault != FAULT_NONE) {
       publishAck(cmdId, cmd, false, "NOT_ARMED", "ARM robot before manual drive");
@@ -1464,7 +1491,7 @@ void loop() {
       }
     } else if (gState == NAV_MOVING) {
 #if USE_TIME_BASED_NAV
-      float tr = ((float)(nowMs - gMoveStartMs) * 0.001f) * STRAIGHT_CM_PER_SEC;
+      float tr = ((float)(nowMs - gMoveStartMs) * 0.001f) * gStraightCmPerSec;
 #else
       int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
 #if SINGLE_ENCODER_RIGHT

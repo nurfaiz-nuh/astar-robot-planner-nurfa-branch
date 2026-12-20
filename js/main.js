@@ -1217,17 +1217,27 @@ function init() {
       const isConnected = Boolean(hwWorkspace?.connectionState?.connected);
       let livePoseChanged = false;
       if (isConnected && tel && Number.isFinite(tel.xCm) && Number.isFinite(tel.yCm)) {
+        const sCfg = hwWorkspace?.config?.sensors;
         const nextPose = {
           xCm: tel.xCm,
           yCm: tel.yCm,
           yawDeg: Number.isFinite(tel.yawDeg) ? tel.yawDeg : 0,
-          navState: tel.navState || ''
+          navState: tel.navState || '',
+          leftCm: Number.isFinite(Number(tel.leftCm)) ? Number(tel.leftCm) : null,
+          frontCm: Number.isFinite(Number(tel.frontCm)) ? Number(tel.frontCm) : null,
+          rightCm: Number.isFinite(Number(tel.rightCm)) ? Number(tel.rightCm) : null,
+          leftDeg: Number.isFinite(Number(sCfg?.ultrasonicLeftDeg)) ? Number(sCfg.ultrasonicLeftDeg) : 40,
+          rightDeg: Number.isFinite(Number(sCfg?.ultrasonicRightDeg)) ? Number(sCfg.ultrasonicRightDeg) : -40
         };
         const prev = state.liveHardwarePose;
+        const dChanged = (a, b) => (a === null) !== (b === null) || (a !== null && Math.abs(a - b) >= 0.5);
         livePoseChanged = !prev ||
           Math.abs(prev.xCm - nextPose.xCm) >= 0.1 ||
           Math.abs(prev.yCm - nextPose.yCm) >= 0.1 ||
-          Math.abs(prev.yawDeg - nextPose.yawDeg) >= 0.5;
+          Math.abs(prev.yawDeg - nextPose.yawDeg) >= 0.5 ||
+          dChanged(prev.leftCm, nextPose.leftCm) ||
+          dChanged(prev.frontCm, nextPose.frontCm) ||
+          dChanged(prev.rightCm, nextPose.rightCm);
         state.liveHardwarePose = nextPose;
         if (!Array.isArray(state.liveTrail)) state.liveTrail = [];
         const lastPt = state.liveTrail[state.liveTrail.length - 1];

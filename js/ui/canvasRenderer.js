@@ -114,7 +114,7 @@ export class ArenaCanvasRenderer {
       }
     }
     if (state.liveHardwarePose) {
-      this.#drawLiveHardwareMarker(ctx, state.liveHardwarePose, toPxX, toPxY);
+      this.#drawLiveHardwareMarker(ctx, state.liveHardwarePose, state.params, toPxX, toPxY);
     }
     this.#drawCursorCell(ctx, state.hoverCell, state.cell, toPxX, s);
 
@@ -344,11 +344,61 @@ export class ArenaCanvasRenderer {
     }
   }
 
-  #drawLiveHardwareMarker(ctx, pose, toPxX, toPxY) {
+  #drawLiveHardwareMarker(ctx, pose, params, toPxX, toPxY) {
     if (!pose || !Number.isFinite(pose.xCm) || !Number.isFinite(pose.yCm)) return;
     const x = toPxX(pose.xCm);
     const y = toPxY(pose.yCm);
-    const yawRad = -(Number(pose.yawDeg) || 0) * (Math.PI / 180);
+    const yawWorldDeg = Number(pose.yawDeg) || 0;
+    const yawWorldRad = yawWorldDeg * (Math.PI / 180);
+    const yawRad = -yawWorldRad;
+
+    // Real-time 3-ray ultrasonic hitscan from LIVE hardware nose (left/front/right)
+    const halfLen = (params?.rl || 14) * 0.5;
+    const oxWorld = pose.xCm + Math.cos(yawWorldRad) * halfLen;
+    const oyWorld = pose.yCm + Math.sin(yawWorldRad) * halfLen;
+    const ox = toPxX(oxWorld);
+    const oy = toPxY(oyWorld);
+    const rays = [
+      { tag: 'L', distCm: pose.leftCm, offsetDeg: Number.isFinite(pose.leftDeg) ? pose.leftDeg : 40 },
+      { tag: 'F', distCm: pose.frontCm, offsetDeg: 0 },
+      { tag: 'R', distCm: pose.rightCm, offsetDeg: Number.isFinite(pose.rightDeg) ? pose.rightDeg : -40 }
+    ];
+
+    ctx.save();
+    ctx.font = '600 9px "JetBrains Mono", monospace';
+    ctx.textBaseline = 'middle';
+    for (const r of rays) {
+      if (!Number.isFinite(r.distCm) || r.distCm <= 0 || r.distCm >= 400) continue;
+      const d = Math.min(r.distCm, 120);
+      const ang = (yawWorldDeg + r.offsetDeg) * (Math.PI / 180);
+      const hx = toPxX(oxWorld + Math.cos(ang) * d);
+      const hy = toPxY(oyWorld + Math.sin(ang) * d);
+      const close = r.distCm < 15;
+      const color = close ? '#e5a93c' : '#e879f9';
+
+      ctx.strokeStyle = close ? 'rgba(229, 169, 60, 0.9)' : 'rgba(232, 121, 249, 0.72)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(hx, hy, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      const label = `${r.tag}:${Math.round(r.distCm)}`;
+      const tx = ox + (hx - ox) * 0.78;
+      const ty = oy + (hy - oy) * 0.78;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(18, 20, 18, 0.8)';
+      const tw = ctx.measureText(label).width + 4;
+      ctx.fillRect(tx - tw / 2, ty - 6, tw, 12);
+      ctx.fillStyle = close ? '#fde68a' : '#f5d0fe';
+      ctx.fillText(label, tx, ty);
+    }
+    ctx.restore();
 
     ctx.save();
     ctx.translate(x, y);

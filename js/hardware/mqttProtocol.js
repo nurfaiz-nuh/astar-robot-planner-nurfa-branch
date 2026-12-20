@@ -35,6 +35,7 @@ export const MQTT_COMMANDS = Object.freeze([
   'CLEAR_FAULT',
   'CALIBRATE_IMU',
   'RESET_ENC',
+  'SET_SPEED',
   'MANUAL',
   'MISSION_BEGIN',
   'MISSION_CHUNK',
@@ -174,6 +175,11 @@ export function validateCommandArgs(cmd, args = {}) {
     }
     if (!Number.isInteger(args.checksum)) {
       return { ok: false, error: 'MISSION_COMMIT requires integer args.checksum.' };
+    }
+  } else if (cmd === 'SET_SPEED') {
+    const val = Number(args.cmPerSec);
+    if (!Number.isFinite(val) || val < 5 || val > 120) {
+      return { ok: false, error: 'SET_SPEED requires finite args.cmPerSec in [5, 120].' };
     }
   } else if (cmd === 'MANUAL') {
     if (!Number.isInteger(args.lPwm) || args.lPwm < -255 || args.lPwm > 255) {

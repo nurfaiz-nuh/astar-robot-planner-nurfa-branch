@@ -429,6 +429,21 @@ export class HardwareWorkspaceController {
       }
     });
 
+    $('btn-hw-set-speed')?.addEventListener('click', async () => {
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter) return;
+      const el = $('hw-straight-speed');
+      const raw = el && el.value !== '' ? Number(el.value) : NaN;
+      const cmPerSec = Number.isFinite(raw) ? Math.min(120, Math.max(5, Number(raw.toFixed(1)))) : 28;
+      if (el) el.value = String(cmPerSec);
+      const res = await adapter.sendCommand('SET_SPEED', { cmPerSec });
+      if (res && !res.ok) {
+        showToast(this.toastRegion, { message: `Set Skala gagal: ${res.error}`, tone: 'error' });
+      } else {
+        showToast(this.toastRegion, { message: `Skala jarak diatur ke ${cmPerSec} cm/s (tanpa flash ulang).`, tone: 'success' });
+      }
+    });
+
     // Manual WASD drive test controls (MQTT mode only, requires ARMED + Fresh telemetry)
     let wasdHoldTimer = null;
     let wasdHoldDir = null;
@@ -1130,6 +1145,7 @@ export class HardwareWorkspaceController {
     $('btn-hw-clear-fault').disabled = !g.canClearFault;
     if ($('btn-hw-cal-imu')) $('btn-hw-cal-imu').disabled = !g.canCalibrateImu;
     if ($('btn-hw-reset-enc')) $('btn-hw-reset-enc').disabled = !g.canCalibrateImu;
+    if ($('btn-hw-set-speed')) $('btn-hw-set-speed').disabled = !g.canCalibrateImu;
 
     for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
       const el = $(id);
