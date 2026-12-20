@@ -119,9 +119,14 @@ int16_t  gTurnStallBoost = 0;
 uint32_t gMoveKickUntilMs = 0;
 uint32_t gMoveStartMs = 0;
 uint32_t gBackupStartMs = 0;
+uint32_t gBackupLastFrontSampleMs = 0;
 const float    BACKUP_CLEAR_CM = 15.0f; // Required front clearance before resuming navigation
 const uint32_t BACKUP_STOP_MS  = 120UL; // Confirm motor stop before reversing
-const uint32_t BACKUP_MAX_MS   = 700UL; // Reverse timeout; failure to clear becomes a latched safety stop
+const uint32_t BACKUP_KICK_MS  = 90UL;  // Reverse breakaway pulse after the stop interval
+const float BACKUP_MIN_DISTANCE_CM = 4.0f;
+const float BACKUP_MAX_DISTANCE_CM = 10.5f; // Leave room for the 50ms odometry sampling step
+const uint8_t BACKUP_CLEAR_HITS_REQUIRED = 2;
+const uint32_t BACKUP_MAX_MS   = 900UL; // Time guard if odometry or range confirmation stalls
 const float    FINAL_BRAKE_DISTANCE_CM = 10.0f;
 const int16_t  FINAL_APPROACH_MIN_PWM = 70; // Conservative crawl; calibrate on the actual floor
 uint32_t gManualKickUntilMs = 0;
@@ -280,42 +285,118 @@ void updateImu() {
   gImuOk = true;
 }
 
-// --- ULTRASONIC DRIVER (ROUND-ROBIN ANTI-CROSSTALK) ---
+// --- ULTRASONIC DRIVER (ROUND-ROBIN, FILTERED, FRESHNESS-TRACKED) ---
+const uint32_t ULTRASONIC_MAX_AGE_MS = 360UL;
+const float ULTRASONIC_MIN_CM = 2.0f;
+const float ULTRASONIC_MAX_CM = 300.0f;
+struct UltrasonicRange {
+  float samples[3];
+  float rawCm;
+  float filteredCm;
+  uint32_t lastReadMs;
+  uint8_t sampleCount;
+  uint8_t nextSample;
+  bool valid;
+};
+UltrasonicRange gLeftRange  = {{0.0f, 0.0f, 0.0f}, 999.0f, 999.0f, 0, 0, 0, false};
+UltrasonicRange gFrontRange = {{0.0f, 0.0f, 0.0f}, 999.0f, 999.0f, 0, 0, 0, false};
+UltrasonicRange gRightRange = {{0.0f, 0.0f, 0.0f}, 999.0f, 999.0f, 0, 0, 0, false};
 uint32_t gLastUsMs = 0;
 float gLeftCm = 999.0f, gFrontCm = 999.0f, gRightCm = 999.0f;
 uint8_t gObsHits = 0;
 uint8_t gFrontTurnHits = 0;
+uint8_t gBackupClearHits = 0;
 uint8_t gUsSlot = 0;
+
+bool ultrasonicFresh(bool valid, uint8_t sampleCount, uint32_t lastReadMs, uint32_t nowMs) {
+  return valid && sampleCount > 0 && (uint32_t)(nowMs - lastReadMs) <= ULTRASONIC_MAX_AGE_MS;
+}
+
+float medianOfThree(float a, float b, float c) {
+  if (a > b) { float t = a; a = b; b = t; }
+  if (b > c) { float t = b; b = c; c = t; }
+  if (a > b) { float t = a; a = b; b = t; }
+  return b;
+}
+
+void recordUltrasonicSample(float samples[3], float& rawCm, float& filteredCm, uint32_t& lastReadMs,
+                            uint8_t& sampleCount, uint8_t& nextSample, bool& valid,
+                            float measuredCm, uint32_t nowMs, float& outputCm) {
+  lastReadMs = nowMs;
+  valid = measuredCm >= ULTRASONIC_MIN_CM && measuredCm <= ULTRASONIC_MAX_CM;
+  rawCm = valid ? measuredCm : 999.0f;
+  if (!valid) {
+    // A missed echo is UNKNOWN, never a clear path. Reset the filter so old
+    // distances cannot leak into the next valid measurement window.
+    sampleCount = 0;
+    nextSample = 0;
+    filteredCm = 999.0f;
+    outputCm = 999.0f;
+    return;
+  }
+
+  samples[nextSample] = measuredCm;
+  nextSample = (uint8_t)((nextSample + 1U) % 3U);
+  if (sampleCount < 3U) sampleCount++;
+  if (sampleCount == 1U) filteredCm = measuredCm;
+  else if (sampleCount == 2U) filteredCm = 0.5f * (samples[0] + samples[1]);
+  else filteredCm = medianOfThree(samples[0], samples[1], samples[2]);
+  outputCm = filteredCm;
+}
+
 float readUltrasonicPin(uint8_t trigPin, uint8_t echoPin) {
   hal::writeDigital(trigPin, false); delayMicroseconds(2);
   hal::writeDigital(trigPin, true);  delayMicroseconds(10);
   hal::writeDigital(trigPin, false);
-  unsigned long dur = pulseIn(echoPin, HIGH, 12000UL);
-  return (dur >= 120UL) ? (dur * 0.0343f * 0.5f) : 999.0f;
+  // 18ms covers roughly 3m; ignore implausibly short/long echoes.
+  unsigned long dur = pulseIn(echoPin, HIGH, 18000UL);
+  return (dur >= 116UL && dur <= 17500UL) ? (dur * 0.0343f * 0.5f) : 999.0f;
 }
+
+void updateFrontObstacleCounters() {
+  if (!gFrontRange.valid) return; // Invalid echo must not masquerade as clear space.
+  if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
+  if (gFrontCm > 0.5f && gFrontCm <= FRONT_TURN_CM) { if (gFrontTurnHits < 5) gFrontTurnHits++; } else { gFrontTurnHits = 0; }
+}
+
 void updateUltrasonic(uint32_t nowMs) {
 #if HAS_TRIPLE_ULTRASONIC
-  if (nowMs - gLastUsMs < 50UL) return; // 50ms per sensor prevents acoustic crosstalk
+  if (nowMs - gLastUsMs < 50UL) return; // 50ms between pings prevents acoustic crosstalk.
   gLastUsMs = nowMs;
   if (gUsSlot == 0) {
-    gLeftCm = readUltrasonicPin(PIN_US_L_TRIG, PIN_US_L_ECHO);
+    recordUltrasonicSample(gLeftRange.samples, gLeftRange.rawCm, gLeftRange.filteredCm, gLeftRange.lastReadMs, gLeftRange.sampleCount, gLeftRange.nextSample, gLeftRange.valid, readUltrasonicPin(PIN_US_L_TRIG, PIN_US_L_ECHO), nowMs, gLeftCm);
   } else if (gUsSlot == 1) {
-    gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
-    if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
-    if (gFrontCm > 0.5f && gFrontCm <= FRONT_TURN_CM) { if (gFrontTurnHits < 5) gFrontTurnHits++; } else { gFrontTurnHits = 0; }
+    recordUltrasonicSample(gFrontRange.samples, gFrontRange.rawCm, gFrontRange.filteredCm, gFrontRange.lastReadMs, gFrontRange.sampleCount, gFrontRange.nextSample, gFrontRange.valid, readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO), nowMs, gFrontCm);
+    updateFrontObstacleCounters();
   } else {
-    gRightCm = readUltrasonicPin(PIN_US_R_TRIG, PIN_US_R_ECHO);
+    recordUltrasonicSample(gRightRange.samples, gRightRange.rawCm, gRightRange.filteredCm, gRightRange.lastReadMs, gRightRange.sampleCount, gRightRange.nextSample, gRightRange.valid, readUltrasonicPin(PIN_US_R_TRIG, PIN_US_R_ECHO), nowMs, gRightCm);
   }
-  gUsSlot = (gUsSlot + 1) % 3;
+  gUsSlot = (gUsSlot + 1U) % 3U;
 #else
   if (nowMs - gLastUsMs < 60UL) return;
   gLastUsMs = nowMs;
-  gFrontCm = readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO);
-  if (gFrontCm < STOP_OBS_CM) { if (gObsHits < 5) gObsHits++; } else { gObsHits = 0; }
-  if (gFrontCm > 0.5f && gFrontCm <= FRONT_TURN_CM) { if (gFrontTurnHits < 5) gFrontTurnHits++; } else { gFrontTurnHits = 0; }
+  recordUltrasonicSample(gFrontRange.samples, gFrontRange.rawCm, gFrontRange.filteredCm, gFrontRange.lastReadMs, gFrontRange.sampleCount, gFrontRange.nextSample, gFrontRange.valid, readUltrasonicPin(PIN_US_TRIG, PIN_US_ECHO), nowMs, gFrontCm);
+  updateFrontObstacleCounters();
 #endif
 }
 
+float wallSteeringCorrection(uint32_t nowMs) {
+#if HAS_TRIPLE_ULTRASONIC
+  bool lValid = ultrasonicFresh(gLeftRange.valid, gLeftRange.sampleCount, gLeftRange.lastReadMs, nowMs) && gLeftCm > 1.0f && gLeftCm < WALL_MAX_CM;
+  bool rValid = ultrasonicFresh(gRightRange.valid, gRightRange.sampleCount, gRightRange.lastReadMs, nowMs) && gRightCm > 1.0f && gRightCm < WALL_MAX_CM;
+  if (lValid && rValid) {
+    // Left farther than Right => closer to right wall => steer LEFT (+correction).
+    return constrain(KP_WALL * (gLeftCm - gRightCm), -25.0f, 25.0f);
+  }
+  if (rValid && gRightCm < WALL_REPEL_CM) {
+    return constrain(KP_WALL * 1.5f * (WALL_REPEL_CM - gRightCm), 0.0f, 25.0f);
+  }
+  if (lValid && gLeftCm < WALL_REPEL_CM) {
+    return -constrain(KP_WALL * 1.5f * (WALL_REPEL_CM - gLeftCm), 0.0f, 25.0f);
+  }
+#endif
+  return 0.0f;
+}
 // --- NAVIGATION & SAFETY STATE ---
 NavState gState = NAV_DISARMED;
 SafetyFault gFault = FAULT_NONE;
@@ -326,6 +407,7 @@ float gPoseCorrectionDx = 0.0f, gPoseCorrectionDy = 0.0f;
 uint8_t gWpIdx = 0;
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 float gMoveDistanceCm = 0.0f; // Time-based distance integrated using commanded motor PWM
+float gBackupDistanceCm = 0.0f; // Reverse travel estimate, reset for every backup maneuver
 int32_t gSegStartL = 0, gSegStartR = 0;
 float gYawInt = 0.0f, gYawPrevErr = 0.0f;
 float gEncInt = 0.0f, gEncPrevErr = 0.0f;
@@ -357,6 +439,7 @@ void updateOdometry(uint32_t nowMs) {
     float dir = (gState == NAV_BACKUP) ? -1.0f : 1.0f;
     float rad = gYawDeg * 0.01745329f;
     if (gState == NAV_MOVING) gMoveDistanceCm += ds;
+    else if (gState == NAV_BACKUP) gBackupDistanceCm += ds;
     gPosX += dir * ds * cosf(rad);
     gPosY += dir * ds * sinf(rad);
   }
@@ -1045,15 +1128,27 @@ void loop() {
     if (!gImuOk) { safeStop(FAULT_IMU); }
     else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
     else if (gState == NAV_BACKUP) {
-      // Hold still first, then reverse until the front sensor confirms clearance.
-      if ((nowMs - gBackupStartMs) < BACKUP_STOP_MS) {
+      // Count only distinct, fresh front pings; invalid echoes never mean clear.
+      if (gFrontRange.lastReadMs != gBackupLastFrontSampleMs) {
+        gBackupLastFrontSampleMs = gFrontRange.lastReadMs;
+        if (ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) && gFrontRange.rawCm >= BACKUP_CLEAR_CM) {
+          if (gBackupClearHits < BACKUP_CLEAR_HITS_REQUIRED) gBackupClearHits++;
+        } else {
+          gBackupClearHits = 0;
+        }
+      }
+
+      uint32_t backupElapsedMs = nowMs - gBackupStartMs;
+      if (backupElapsedMs < BACKUP_STOP_MS) {
+        // Let the chassis settle before changing motor direction.
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
-      } else if (gFrontCm >= BACKUP_CLEAR_CM) {
+      } else if (gBackupDistanceCm >= BACKUP_MIN_DISTANCE_CM && gBackupClearHits >= BACKUP_CLEAR_HITS_REQUIRED && ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) && gFrontRange.rawCm >= BACKUP_CLEAR_CM) {
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
         gObsHits = 0;
         gFrontTurnHits = 0;
+        gBackupClearHits = 0;
         gWpIdx++;
         if (gWpIdx < gNumWaypoints) {
           publishEvent("FRONT_WALL_CLEAR", gActiveMissionId);
@@ -1062,14 +1157,19 @@ void loop() {
         } else {
           safeStop(FAULT_OBSTACLE);
         }
-      } else if ((nowMs - gBackupStartMs) >= (BACKUP_STOP_MS + BACKUP_MAX_MS)) {
-        // Never continue the route merely because the reverse timer expired.
+      } else if (gBackupDistanceCm >= BACKUP_MAX_DISTANCE_CM || backupElapsedMs >= (BACKUP_STOP_MS + BACKUP_MAX_MS)) {
+        // Distance and time are both bounded: if clearance cannot be verified, fail safe.
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
         safeStop(FAULT_OBSTACLE);
       } else {
-        int16_t rev = -gCruisePwm;
-        gLastLPwm = rev; gLastRPwm = rev;
+        // A short reverse kick overcomes gearbox/static friction; then cruise gently.
+        int16_t reversePwm = (backupElapsedMs < (BACKUP_STOP_MS + BACKUP_KICK_MS)) ? gKickPwm : gCruisePwm;
+        int16_t sideCorrection = (int16_t)lroundf(constrain(wallSteeringCorrection(nowMs) * -0.65f, -15.0f, 15.0f));
+        int16_t reverseBase = -reversePwm;
+        // Differential reverse PWM uses fresh left/right ranges for small alignment corrections.
+        gLastLPwm = constrain(reverseBase - sideCorrection, -MAX_PWM, MAX_PWM);
+        gLastRPwm = constrain(reverseBase + sideCorrection, -MAX_PWM, MAX_PWM);
         setMotors(gLastLPwm, gLastRPwm);
       }
     }
@@ -1077,6 +1177,16 @@ void loop() {
       // During NAV_MOVING with a next turn, reverse briefly (NAV_BACKUP) to clear the wall & update odometry before turning
       if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && (nowMs - gMoveStartMs) > 250UL) {
         gBackupStartMs = nowMs;
+        gBackupDistanceCm = 0.0f;
+        gBackupClearHits = 0;
+        // Start the clearance filter from fresh readings taken during this reverse maneuver.
+        gFrontRange.sampleCount = 0;
+        gFrontRange.nextSample = 0;
+        gFrontRange.valid = false;
+        gFrontRange.rawCm = 999.0f;
+        gFrontRange.filteredCm = 999.0f;
+        gFrontCm = 999.0f;
+        gBackupLastFrontSampleMs = gFrontRange.lastReadMs;
         gState = NAV_BACKUP;
         // Stop and settle before applying reverse torque.
         gLastLPwm = 0; gLastRPwm = 0;
@@ -1184,7 +1294,7 @@ void loop() {
       bool hasNextWp = (gWpIdx + 1) < gNumWaypoints;
       if (hasNextWp) {
         // Ultrasonic-prioritized turn trigger: A* provides turn direction; sensors decide WHEN to turn.
-        bool frontWallClose = (gFrontTurnHits >= 2 && tr >= gSegDist * 0.35f);
+        bool frontWallClose = (gFrontTurnHits >= 2 && ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) && tr >= gSegDist * 0.35f);
         if (frontWallClose) {
           turnReady = true;
         } else if (tr >= gSegDist && tr < (gSegDist + SIDE_ASSIST_MAX_CM)) {
@@ -1197,9 +1307,9 @@ void loop() {
             Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
             float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
             float dTurn = wrapDeg(nextYaw - gTargetYaw);
-            if (dTurn > 45.0f && gLeftCm < OPEN_SIDE_CM) {
+            if (dTurn > 45.0f && ultrasonicFresh(gLeftRange.valid, gLeftRange.sampleCount, gLeftRange.lastReadMs, nowMs) && gLeftCm < OPEN_SIDE_CM) {
               turnReady = false; // Next turn is LEFT, wait until left corridor opens
-            } else if (dTurn < -45.0f && gRightCm < OPEN_SIDE_CM) {
+            } else if (dTurn < -45.0f && ultrasonicFresh(gRightRange.valid, gRightRange.sampleCount, gRightRange.lastReadMs, nowMs) && gRightCm < OPEN_SIDE_CM) {
               turnReady = false; // Next turn is RIGHT, wait until right corridor opens
             }
 #endif
@@ -1243,19 +1353,7 @@ void loop() {
         }
 #endif
         // 3. Ultrasonic Wall-Centering (prioritized over IMU when side walls are visible)
-        float uWall = 0.0f;
-#if HAS_TRIPLE_ULTRASONIC
-        bool lValid = (gLeftCm > 1.0f && gLeftCm < WALL_MAX_CM);
-        bool rValid = (gRightCm > 1.0f && gRightCm < WALL_MAX_CM);
-        if (lValid && rValid) {
-          // Left farther than Right => closer to right wall => steer LEFT (+corr)
-          uWall = constrain(KP_WALL * (gLeftCm - gRightCm), -25.0f, 25.0f);
-        } else if (rValid && gRightCm < WALL_REPEL_CM) {
-          uWall = constrain(KP_WALL * 1.5f * (WALL_REPEL_CM - gRightCm), 0.0f, 25.0f);
-        } else if (lValid && gLeftCm < WALL_REPEL_CM) {
-          uWall = -constrain(KP_WALL * 1.5f * (WALL_REPEL_CM - gLeftCm), 0.0f, 25.0f);
-        }
-#endif
+        float uWall = wallSteeringCorrection(nowMs);
         float yawBlend = (uWall != 0.0f) ? (0.45f * uYaw) : uYaw;
         int16_t corr = (int16_t)constrain(uWall + yawBlend + uEnc, -60.0f, 60.0f);
         int16_t base = ((long)(nowMs - gMoveKickUntilMs) < 0) ? gKickPwm : gCruisePwm;
