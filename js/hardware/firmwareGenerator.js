@@ -117,6 +117,8 @@ namespace hal {
 #define HAS_MOTOR_STBY ${hasMotorStby ? 1 : 0}
 #define HAS_TRIPLE_ULTRASONIC ${hasTripleUs ? 1 : 0}
 #define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
+// Set to -1 if turning LEFT (A) decreases yawDeg (inverted GY-521 mounting)
+#define GYRO_Z_SIGN 1
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -226,7 +228,7 @@ void updateImu() {
   float dps = 0.0f;
   if (!readGyroZ(dps)) { gImuOk = false; return; }
   uint32_t now = micros();
-  float rate = dps - gGyroBias;
+  float rate = (dps - gGyroBias) * (float)GYRO_Z_SIGN;
   if (fabsf(rate) < 0.4f) rate = 0.0f;
   gYawRateDps = rate;
   gYawDeg += rate * ((float)(now - gLastImuUs) * 1e-6f);
@@ -294,7 +296,8 @@ void updateOdometry(uint32_t nowMs) {
 #endif
   gOdoPrevL = curL;
   gOdoPrevR = curR;
-  if (ds != 0.0f) {
+  // Single-channel encoders cannot detect wheel direction; skip integration during in-place pivot turns
+  if (gState != NAV_TURNING && ds != 0.0f) {
     float rad = gYawDeg * 0.01745329f;
     gPosX += ds * cosf(rad);
     gPosY += ds * sinf(rad);
@@ -529,6 +532,8 @@ function generateEsp32MqttFirmware({ board, family, hwConfig, validation, planRe
 #define HAS_MOTOR_STBY ${hasMotorStby ? 1 : 0}
 #define HAS_TRIPLE_ULTRASONIC ${hasTripleUs ? 1 : 0}
 #define SINGLE_ENCODER_RIGHT ${singleEncoderRight ? 1 : 0}
+// Set to -1 if turning LEFT (A) decreases yawDeg (inverted GY-521 mounting)
+#define GYRO_Z_SIGN 1
 
 // --- BOARD-SPECIFIC PIN CONFIGURATION (Verify before flashing!) ---
 const uint8_t PIN_ENC_L   = ${resolvePinMacro(board, p.encLeft)};
@@ -575,12 +580,18 @@ const float KP_ENC = 2.5f;   // Dual-encoder sync gain (equalizes Left vs Right 
 const float KI_ENC = 0.05f;
 const float KD_ENC = 0.30f;
 
-// --- PIVOT TURN PD CONSTANTS (Lower PWM + gyro damping to prevent overshoot/wobble) ---
-const float KP_TURN = 1.6f;
-const float KD_TURN = 0.25f;
-const float TURN_TOL_DEG = 4.0f;
-const int16_t TURN_MIN_PWM = 75;
-const int16_t TURN_MAX_PWM = 125;
+// --- PIVOT TURN CONTROL (Linear scaling + pulse-and-coast near target to prevent overshoot/wobble) ---
+const float TURN_SCALE      = 0.65f;  // Linear turn PWM ratio relative to cruise PWM
+const float TURN_SLOW_DEG   = 22.0f;  // Enter pulse-and-coast braking zone below this error (deg)
+const float TURN_TOL_DEG    = 5.0f;   // Stop turning cleanly inside this tolerance (deg)
+const int16_t TURN_MIN_PWM  = 78;     // Minimum PWM to overcome L293D gearbox static friction
+const int16_t TURN_MAX_PWM  = 120;
+const uint32_t TURN_PULSE_ON_MS  = 45UL;
+const uint32_t TURN_PULSE_OFF_MS = 65UL;
+const uint32_t TURN_SETTLE_MS    = 120UL;
+uint32_t gTurnPulseMs = 0;
+bool gTurnPulseActive = false;
+uint32_t gTurnSettleMs = 0;
 
 // --- PLATFORM-INDEPENDENT ROBOTICS CORE TYPES ---
 enum NavState : uint8_t { NAV_DISARMED=0, NAV_ARMED_IDLE=1, NAV_TURNING=2, NAV_MOVING=3, NAV_GOAL_REACHED=4, NAV_FAULT_STOP=5, NAV_MANUAL=6 };
@@ -711,6 +722,7 @@ bool recalibrateImu(float resetYawDeg) {
   while (resetYawDeg > 180.0f) resetYawDeg -= 360.0f;
   while (resetYawDeg <= -180.0f) resetYawDeg += 360.0f;
   gYawDeg = resetYawDeg;
+  gYawRateDps = 0.0f;
   gLastImuUs = micros();
   gImuFailCount = 0;
   gImuOk = true;
@@ -726,7 +738,7 @@ void updateImu() {
   }
   gImuFailCount = 0;
   uint32_t now = micros();
-  float rate = dps - gGyroBias;
+  float rate = (dps - gGyroBias) * (float)GYRO_Z_SIGN;
   if (fabsf(rate) < 0.4f) rate = 0.0f;
   gYawRateDps = rate;
   gYawDeg += rate * ((float)(now - gLastImuUs) * 1e-6f);
@@ -782,6 +794,7 @@ float gEncInt = 0.0f, gEncPrevErr = 0.0f;
 uint32_t gLastPidUs = 0;
 int32_t gOdoPrevL = 0, gOdoPrevR = 0;
 uint32_t gLastOdoMs = 0;
+int16_t gLastLPwm = 0, gLastRPwm = 0;
 void resetStraightPid() {
   gYawInt = 0.0f; gYawPrevErr = 0.0f;
   gEncInt = 0.0f; gEncPrevErr = 0.0f;
@@ -801,14 +814,16 @@ void updateOdometry(uint32_t nowMs) {
 #endif
   gOdoPrevL = curL;
   gOdoPrevR = curR;
-  if (ds != 0.0f) {
+  // Single-channel encoders cannot detect wheel direction; skip integration during in-place pivot turns
+  bool turningInPlace = (gState == NAV_TURNING) || (gState == NAV_MANUAL && (gLastLPwm * gLastRPwm < 0));
+  if (!turningInPlace && ds != 0.0f) {
+    float dirSign = (gState == NAV_MANUAL && gLastLPwm < 0 && gLastRPwm < 0) ? -1.0f : 1.0f;
     float rad = gYawDeg * 0.01745329f;
-    gPosX += ds * cosf(rad);
-    gPosY += ds * sinf(rad);
+    gPosX += dirSign * ds * cosf(rad);
+    gPosY += dirSign * ds * sinf(rad);
   }
 }
 uint32_t gLastHostMs = 0, gLastTelMs = 0, gLastMqttTryMs = 0, gMqttLostAtMs = 0, gManualUntilMs = 0;
-int16_t gLastLPwm = 0, gLastRPwm = 0;
 long gLastSeq = 0;
 char gSeenIds[16][32] = {};
 uint8_t gSeenHead = 0, gSeenCount = 0;
@@ -868,6 +883,9 @@ void beginWp(uint8_t idx) {
   gTargetYaw = wrapDeg(atan2f(dy, dx) * 57.2957795f);
   gSegStartL = hal::readAtomicInt32(&gTicksL);
   gSegStartR = hal::readAtomicInt32(&gTicksR);
+  gTurnPulseActive = false;
+  gTurnSettleMs = 0;
+  gTurnPulseMs = millis();
   gState = NAV_TURNING;
 }
 
@@ -1355,20 +1373,45 @@ void loop() {
     else if (gObsHits >= 2) { safeStop(FAULT_OBSTACLE); }
     else if (gState == NAV_TURNING) {
       float err = wrapDeg(gTargetYaw - gYawDeg);
-      if (fabsf(err) < TURN_TOL_DEG) {
+      if (fabsf(err) <= TURN_TOL_DEG) {
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
-        gSegStartL = hal::readAtomicInt32(&gTicksL);
-        gSegStartR = hal::readAtomicInt32(&gTicksR);
-        resetStraightPid();
-        gState = NAV_MOVING;
+        gTurnPulseActive = false;
+        if (gTurnSettleMs == 0) gTurnSettleMs = nowMs;
+        if (nowMs - gTurnSettleMs >= TURN_SETTLE_MS) {
+          gTurnSettleMs = 0;
+          gSegStartL = hal::readAtomicInt32(&gTicksL);
+          gSegStartR = hal::readAtomicInt32(&gTicksR);
+          resetStraightPid();
+          gState = NAV_MOVING;
+        }
       } else {
-        float raw = KP_TURN * err - KD_TURN * gYawRateDps;
-        int16_t p = (int16_t)constrain(raw, (float)-TURN_MAX_PWM, (float)TURN_MAX_PWM);
-        if (p > 0 && p < TURN_MIN_PWM) p = TURN_MIN_PWM;
-        if (p < 0 && p > -TURN_MIN_PWM) p = -TURN_MIN_PWM;
-        gLastLPwm = -p; gLastRPwm = p;
-        setMotors(gLastLPwm, gLastRPwm);
+        gTurnSettleMs = 0;
+        int8_t dir = (err > 0.0f) ? 1 : -1;
+        float absErr = fabsf(err);
+        if (absErr > TURN_SLOW_DEG) {
+          // Far from target: smooth linear PWM scaled by TURN_SCALE
+          float frac = constrain((absErr - TURN_SLOW_DEG) / 68.0f, 0.0f, 1.0f);
+          int16_t maxScaled = (int16_t)constrain((float)MAX_PWM * TURN_SCALE, (float)TURN_MIN_PWM, (float)TURN_MAX_PWM);
+          int16_t p = (int16_t)(TURN_MIN_PWM + frac * (float)(maxScaled - TURN_MIN_PWM));
+          gLastLPwm = -dir * p; gLastRPwm = dir * p;
+          setMotors(gLastLPwm, gLastRPwm);
+          gTurnPulseActive = true;
+          gTurnPulseMs = nowMs;
+        } else {
+          // Near target: pulse-and-coast (no bang-bang wobble across deadband!)
+          uint32_t waitMs = gTurnPulseActive ? TURN_PULSE_ON_MS : TURN_PULSE_OFF_MS;
+          if (nowMs - gTurnPulseMs >= waitMs) {
+            gTurnPulseActive = !gTurnPulseActive;
+            gTurnPulseMs = nowMs;
+          }
+          if (gTurnPulseActive) {
+            gLastLPwm = -dir * TURN_MIN_PWM; gLastRPwm = dir * TURN_MIN_PWM;
+          } else {
+            gLastLPwm = 0; gLastRPwm = 0;
+          }
+          setMotors(gLastLPwm, gLastRPwm);
+        }
       }
     } else if (gState == NAV_MOVING) {
       int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
@@ -1393,8 +1436,7 @@ void loop() {
       }
 #endif
       if (turnReady) {
-        Waypoint2D wp = gWaypoints[gWpIdx];
-        gPosX = wp.xCm; gPosY = wp.yCm;
+        // Keep continuous odometry pose (do not snap) so LIVE tracker shows real drift
         gWpIdx++;
         if (gWpIdx >= gNumWaypoints) { setMotors(0, 0); gLastLPwm = 0; gLastRPwm = 0; gArmed = false; gState = NAV_GOAL_REACHED; publishEvent("GOAL_REACHED", gActiveMissionId); }
         else { beginWp(gWpIdx); }
