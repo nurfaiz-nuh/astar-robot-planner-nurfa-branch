@@ -829,12 +829,25 @@
                 <div class="surface-panel-header">
                   <div>
                     <h4 class="section-heading">Uji Gerak Manual (WASD)</h4>
-                    <span class="panel-subtitle">Klik tombol atau tekan keyboard <code>W/A/S/D</code> (berhenti otomatis 0,25 dtk per pulsa, <code>Spasi/X</code> stop). Aktif setelah <strong>ARM</strong> dan telemetry <strong>Fresh</strong>.</span>
+                    <span class="panel-subtitle" id="wasd-mode-hint">Mode <strong>Momentary</strong>: klik/tekan <code>W/A/S/D</code> bergerak sesuai durasi (<code>Spasi/X</code> stop). Aktif setelah <strong>ARM</strong> dan telemetry <strong>Fresh</strong>.</span>
                   </div>
-                  <label class="inline-control" for="wasd-pwm">
-                    <span>PWM</span>
-                    <input type="number" id="wasd-pwm" class="text-input mono" value="180" min="0" max="255" step="5" inputmode="numeric" aria-label="Kecepatan PWM manual (0 hingga 255)" style="width: 84px;">
-                  </label>
+                  <div class="action-row" style="gap: var(--space-3);">
+                    <label class="inline-control" for="wasd-mode">
+                      <span>Mode</span>
+                      <select id="wasd-mode" class="select-control" aria-label="Mode kontrol manual WASD" style="width: 148px;">
+                        <option value="momentary" selected>Momentary</option>
+                        <option value="hold">Hold (Tahan)</option>
+                      </select>
+                    </label>
+                    <label class="inline-control" for="wasd-duration-ms" id="wasd-duration-wrap">
+                      <span>Durasi (ms)</span>
+                      <input type="number" id="wasd-duration-ms" class="text-input mono" value="250" min="100" max="2500" step="50" inputmode="numeric" aria-label="Durasi pulsa momentary dalam milidetik (100 hingga 2500)" style="width: 84px;">
+                    </label>
+                    <label class="inline-control" for="wasd-pwm">
+                      <span>PWM</span>
+                      <input type="number" id="wasd-pwm" class="text-input mono" value="180" min="0" max="255" step="5" inputmode="numeric" aria-label="Kecepatan PWM manual (0 hingga 255)" style="width: 84px;">
+                    </label>
+                  </div>
                 </div>
                 <div class="action-row wasd-dpad">
                   <button type="button" class="btn btn-sm" id="btn-wasd-w" disabled>W · Maju</button>

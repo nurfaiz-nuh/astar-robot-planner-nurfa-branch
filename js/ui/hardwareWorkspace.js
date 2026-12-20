@@ -430,25 +430,53 @@ export class HardwareWorkspaceController {
     });
 
     // Manual WASD drive test controls (MQTT mode only, requires ARMED + Fresh telemetry)
-    const driveManual = async (dir) => {
+    let wasdHoldTimer = null;
+    let wasdHoldDir = null;
+
+    const getWasdMode = () => $('wasd-mode')?.value === 'hold' ? 'hold' : 'momentary';
+    const getWasdDurationMs = () => {
+      const el = $('wasd-duration-ms');
+      const raw = el && el.value !== '' ? Number(el.value) : NaN;
+      const clamped = Number.isFinite(raw) ? Math.min(2500, Math.max(100, Math.round(raw))) : 250;
+      if (el) el.value = String(clamped);
+      return clamped;
+    };
+
+    const syncWasdModeUi = () => {
+      const isHold = getWasdMode() === 'hold';
+      const durWrap = $('wasd-duration-wrap');
+      if (durWrap) durWrap.hidden = isHold;
+      const hint = $('wasd-mode-hint');
+      if (hint) {
+        hint.innerHTML = isHold
+          ? 'Mode <strong>Hold (Tahan)</strong>: tahan tombol atau <code>W/A/S/D</code> untuk bergerak, lepas untuk berhenti (aman auto-stop 1,2 dtk).'
+          : 'Mode <strong>Momentary</strong>: klik/tekan <code>W/A/S/D</code> bergerak sesuai durasi (<code>Spasi/X</code> stop). Aktif setelah <strong>ARM</strong> dan telemetry <strong>Fresh</strong>.';
+      }
+      stopHold();
+    };
+
+    const driveManual = async (dir, overrideDurationMs = null) => {
       const gating = this.#computeSafetyGating();
       const adapter = this.#getActiveMqttAdapter();
       if (!adapter || !gating.canManual) {
-        showToast(this.toastRegion, {
-          message: gating.disabledReason || 'Hubungkan MQTT, pastikan telemetry Fresh, lalu klik ARM sebelum pakai WASD.',
-          tone: 'warning'
-        });
+        if (dir !== 'stop') {
+          showToast(this.toastRegion, {
+            message: gating.disabledReason || 'Hubungkan MQTT, pastikan telemetry Fresh, lalu klik ARM sebelum pakai WASD.',
+            tone: 'warning'
+          });
+        }
         return;
       }
       const pwmEl = $('wasd-pwm');
       const rawPwm = pwmEl && pwmEl.value !== '' ? Number(pwmEl.value) : NaN;
       const pwm = Number.isFinite(rawPwm) ? Math.min(255, Math.max(0, Math.round(rawPwm))) : 180;
       if (pwmEl) pwmEl.value = String(pwm);
+      const durMs = overrideDurationMs ?? getWasdDurationMs();
       const map = {
-        w: { lPwm: pwm, rPwm: pwm, durationMs: 250 },
-        s: { lPwm: -pwm, rPwm: -pwm, durationMs: 250 },
-        a: { lPwm: -pwm, rPwm: pwm, durationMs: 250 },
-        d: { lPwm: pwm, rPwm: -pwm, durationMs: 250 },
+        w: { lPwm: pwm, rPwm: pwm, durationMs: durMs },
+        s: { lPwm: -pwm, rPwm: -pwm, durationMs: durMs },
+        a: { lPwm: -pwm, rPwm: pwm, durationMs: durMs },
+        d: { lPwm: pwm, rPwm: -pwm, durationMs: durMs },
         stop: { lPwm: 0, rPwm: 0, durationMs: 200 }
       };
       const args = map[dir];
@@ -459,15 +487,55 @@ export class HardwareWorkspaceController {
       }
     };
 
+    const startHold = (dir) => {
+      if (wasdHoldDir === dir) return;
+      if (wasdHoldTimer) clearInterval(wasdHoldTimer);
+      wasdHoldDir = dir;
+      driveManual(dir, 1200);
+      wasdHoldTimer = setInterval(() => {
+        if (wasdHoldDir === dir) driveManual(dir, 1200);
+      }, 700);
+    };
+
+    const stopHold = (sendStop = false) => {
+      const wasActive = Boolean(wasdHoldDir || wasdHoldTimer);
+      if (wasdHoldTimer) {
+        clearInterval(wasdHoldTimer);
+        wasdHoldTimer = null;
+      }
+      wasdHoldDir = null;
+      if (sendStop && wasActive) {
+        driveManual('stop');
+      }
+    };
+
+    $('wasd-mode')?.addEventListener('change', syncWasdModeUi);
+    $('wasd-duration-ms')?.addEventListener('change', getWasdDurationMs);
     $('wasd-pwm')?.addEventListener('change', (e) => {
       const raw = e.target.value !== '' ? Number(e.target.value) : NaN;
       e.target.value = String(Number.isFinite(raw) ? Math.min(255, Math.max(0, Math.round(raw))) : 180);
     });
-    $('btn-wasd-w')?.addEventListener('click', () => driveManual('w'));
-    $('btn-wasd-a')?.addEventListener('click', () => driveManual('a'));
-    $('btn-wasd-s')?.addEventListener('click', () => driveManual('s'));
-    $('btn-wasd-d')?.addEventListener('click', () => driveManual('d'));
-    $('btn-wasd-stop')?.addEventListener('click', () => driveManual('stop'));
+
+    for (const dir of ['w', 'a', 's', 'd']) {
+      const btn = $(`btn-wasd-${dir}`);
+      if (!btn) continue;
+      btn.addEventListener('click', () => {
+        if (getWasdMode() === 'momentary') driveManual(dir);
+      });
+      btn.addEventListener('pointerdown', (e) => {
+        if (getWasdMode() !== 'hold') return;
+        e.preventDefault();
+        startHold(dir);
+      });
+      btn.addEventListener('pointerup', () => { if (getWasdMode() === 'hold') stopHold(true); });
+      btn.addEventListener('pointerleave', () => { if (getWasdMode() === 'hold') stopHold(true); });
+      btn.addEventListener('pointercancel', () => { if (getWasdMode() === 'hold') stopHold(true); });
+      btn.addEventListener('contextmenu', (e) => { if (getWasdMode() === 'hold') e.preventDefault(); });
+    }
+    $('btn-wasd-stop')?.addEventListener('click', () => {
+      stopHold(false);
+      driveManual('stop');
+    });
 
     document.addEventListener('keydown', (e) => {
       const monitorView = $('view-monitor');
@@ -480,11 +548,25 @@ export class HardwareWorkspaceController {
       const k = e.key.toLowerCase();
       if (k === 'w' || k === 'a' || k === 's' || k === 'd') {
         e.preventDefault();
-        driveManual(k);
+        if (getWasdMode() === 'hold') startHold(k);
+        else driveManual(k);
       } else if (k === 'x' || e.key === ' ') {
         e.preventDefault();
+        stopHold(false);
         driveManual('stop');
       }
+    });
+
+    document.addEventListener('keyup', (e) => {
+      if (getWasdMode() !== 'hold') return;
+      const k = e.key.toLowerCase();
+      if (k === wasdHoldDir) {
+        stopHold(true);
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      if (wasdHoldDir) stopHold(true);
     });
 
     // Troubleshoot Console Controls (filter, resize toggle, copy bundle, clear)
