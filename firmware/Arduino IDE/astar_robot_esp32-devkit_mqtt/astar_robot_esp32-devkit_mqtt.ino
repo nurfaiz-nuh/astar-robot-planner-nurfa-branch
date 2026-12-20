@@ -363,16 +363,22 @@ float readUltrasonicPin(uint8_t trigPin, uint8_t echoPin) {
 void updateFrontObstacleCounters() {
   // Safety uses the latest raw echo, not the median-filtered navigation range.
   // This keeps filtering latency out of the emergency stop/reverse decision.
-  if (!gFrontRange.valid) return; // Unknown echo is not proof of a clear path.
+  if (!gFrontRange.valid) {
+    // An invalid echo cannot confirm a stop or recovery threshold.
+    gObsHits = 0;
+    gBackupHits = 0;
+    gFrontTurnHits = 0;
+    return;
+  }
   if (gFrontRange.rawCm <= gStopObsCm) {
-    // This is a hard halt threshold, not the reverse trigger.
+    // This is a hard halt threshold, independent from the reverse trigger.
     gObsHits = 5;
   } else {
     gObsHits = 0;
   }
+  // Require two consecutive raw front returns before considering fallback reverse recovery.
   if (gFrontRange.rawCm <= gBackupTriggerCm) {
-    // A close raw return starts the reverse stage without median-filter delay.
-    gBackupHits = 5;
+    if (gBackupHits < 2) gBackupHits++;
   } else {
     gBackupHits = 0;
   }
@@ -433,6 +439,7 @@ float gPoseCorrectionDx = 0.0f, gPoseCorrectionDy = 0.0f;
 uint8_t gWpIdx = 0;
 uint8_t gStageIndex = 0; // 1-based sequential stage currently executing
 bool gPostBackupProbe = false; // True while checking clearance after a reverse recovery.
+bool gFrontHaltPending = false; // Forward stage ended at the ultrasonic halt threshold; waiting for turn clearance.
 bool gStageAdvancePending = false; // Advance only after the stage-ending turn settles
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
 float gMoveDistanceCm = 0.0f; // Time-based distance integrated using commanded motor PWM
@@ -542,12 +549,14 @@ void safeStop(SafetyFault f) {
   gLastLPwm = 0; gLastRPwm = 0;
   gPoseCorrectionPending = false;
   gPoseCorrectionDx = 0.0f; gPoseCorrectionDy = 0.0f;
+  gFrontHaltPending = false;
   gArmed = false;
   if (f != FAULT_NONE) { gFault = f; gState = NAV_FAULT_STOP; publishEvent("SAFETY_STOP", faultName(f)); }
   else { gState = NAV_DISARMED; }
 }
 
 void beginWp(uint8_t idx) {
+  gFrontHaltPending = false;
   Waypoint2D wp = gWaypoints[idx];
   float dx = wp.xCm - gPosX, dy = wp.yCm - gPosY;
   gSegDist = hypotf(dx, dy);
@@ -738,6 +747,7 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
       gStageIndex = 1;
       gStageAdvancePending = false;
       gPostBackupProbe = false;
+      gFrontHaltPending = false;
       gObsHits = 0; gBackupHits = 0; gFrontTurnHits = 0; gBackupClearHits = 0;
       beginWp(0);
       publishAck(cmdId, cmd, true, "NAV_STARTED", "Local nav started");
@@ -1266,29 +1276,62 @@ void loop() {
         setMotors(gLastLPwm, gLastRPwm);
       }
     }
-    else if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && gBackupHits >= 2 &&
-             ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) &&
-             gFrontRange.rawCm <= gBackupTriggerCm && (nowMs - gMoveStartMs) > 250UL) {
-      // Intermediate stages approach the obstacle until the independent reverse trigger is reached.
-      gBackupStartMs = nowMs;
-      gBackupDistanceCm = 0.0f;
-      gBackupClearHits = 0;
-      // Start the clearance filter from fresh readings taken during this reverse maneuver.
-      gFrontRange.sampleCount = 0;
-      gFrontRange.nextSample = 0;
-      gFrontRange.valid = false;
-      gFrontRange.rawCm = 999.0f;
-      gFrontRange.filteredCm = 999.0f;
-      gFrontCm = 999.0f;
-      gBackupLastFrontSampleMs = gFrontRange.lastReadMs;
-      gState = NAV_BACKUP;
-      // Stop and settle before applying reverse torque.
-      gLastLPwm = 0; gLastRPwm = 0;
+    else if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && gFrontHaltPending) {
+      // Hold at the halt point until the planned turning side is clear.
       setMotors(0, 0);
-      publishEvent("FRONT_WALL_BACKUP", gActiveMissionId);
+      gLastLPwm = 0; gLastRPwm = 0;
+      Waypoint2D curWp = gWaypoints[gWpIdx];
+      Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
+      float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
+      float dTurn = wrapDeg(nextYaw - gTargetYaw);
+      bool turnSideBlocked = false;
+#if HAS_TRIPLE_ULTRASONIC
+      if (dTurn > 45.0f && ultrasonicFresh(gLeftRange.valid, gLeftRange.sampleCount, gLeftRange.lastReadMs, nowMs) && gLeftCm < OPEN_SIDE_CM) {
+        turnSideBlocked = true;
+      } else if (dTurn < -45.0f && ultrasonicFresh(gRightRange.valid, gRightRange.sampleCount, gRightRange.lastReadMs, nowMs) && gRightCm < OPEN_SIDE_CM) {
+        turnSideBlocked = true;
+      }
+#endif
+      if (!turnSideBlocked) {
+        gFrontHaltPending = false;
+        gBackupHits = 0;
+        gFrontTurnHits = 0;
+        gPostBackupProbe = false;
+        gWpIdx++;
+        gStageAdvancePending = true;
+        beginWp(gWpIdx);
+        publishEvent("FRONT_HALT_TURN", gActiveMissionId);
+      } else if (gBackupHits >= 2 &&
+                 ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) &&
+                 gFrontRange.rawCm <= gBackupTriggerCm) {
+        // Reverse is a secondary recovery action only after the halt point is reached
+        // and the planned turn is blocked. It never interrupts forward approach.
+        gBackupStartMs = nowMs;
+        gBackupDistanceCm = 0.0f;
+        gBackupClearHits = 0;
+        gFrontRange.sampleCount = 0;
+        gFrontRange.nextSample = 0;
+        gFrontRange.valid = false;
+        gFrontRange.rawCm = 999.0f;
+        gFrontRange.filteredCm = 999.0f;
+        gFrontCm = 999.0f;
+        gBackupLastFrontSampleMs = gFrontRange.lastReadMs;
+        gFrontHaltPending = false;
+        gState = NAV_BACKUP;
+        publishEvent("FRONT_HALT_BACKUP", gActiveMissionId);
+      }
+    }
+    else if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints &&
+             ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) &&
+             gFrontRange.rawCm <= gStopObsCm) {
+      // Reaching Ultrasonic Halt ends forward travel for this stage, ahead of Reverse Trigger.
+      gFrontHaltPending = true;
+      setMotors(0, 0);
+      gLastLPwm = 0; gLastRPwm = 0;
+      publishEvent("FRONT_HALT_REACHED", gActiveMissionId);
     }
     else if (gObsHits >= 2 && gState == NAV_MOVING && (gWpIdx + 1) >= gNumWaypoints) {
-      // The halt threshold applies to the final straight stage; intermediate stages may turn or reverse.
+      // The halt threshold ends intermediate stages with a planned turn; the final stage safety-stops.
       safeStop(FAULT_OBSTACLE);
     }
     else if (gState == NAV_TURNING) {
@@ -1399,29 +1442,24 @@ void loop() {
         bool probeFrontFresh = ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs);
         turnReady = probeFrontFresh && gFrontRange.rawCm > gBackupTriggerCm && tr >= POST_BACKUP_PROBE_CM;
       } else if (hasNextWp) {
-        // Keep approaching a detected front wall until the independent reverse trigger.
-        bool frontRangeFresh = ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs);
-        bool waitingForFrontWall = frontRangeFresh && gFrontRange.rawCm > gBackupTriggerCm && gFrontRange.rawCm <= 40.0f;
-        bool frontWallClose = (gFrontTurnHits >= 2 && frontRangeFresh &&
-                               gFrontRange.rawCm <= gBackupTriggerCm && tr >= gSegDist * 0.35f);
-        if (frontWallClose) {
-          // The NAV_BACKUP transition is evaluated before this movement block.
-          turnReady = false;
-        } else if (tr >= gSegDist && tr < (gSegDist + SIDE_ASSIST_MAX_CM) && !waitingForFrontWall) {
+        // If the front halt threshold was reached, the earlier safety branch has
+        // already handed control to this planned turn. Otherwise the geometric
+        // waypoint distance may complete the forward leg normally.
+        if (tr >= gSegDist && tr < (gSegDist + SIDE_ASSIST_MAX_CM)) {
           turnReady = true;
 #if HAS_TRIPLE_ULTRASONIC
-            Waypoint2D curWp = gWaypoints[gWpIdx];
-            Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
-            float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
-            float dTurn = wrapDeg(nextYaw - gTargetYaw);
-            if (dTurn > 45.0f && ultrasonicFresh(gLeftRange.valid, gLeftRange.sampleCount, gLeftRange.lastReadMs, nowMs) && gLeftCm < OPEN_SIDE_CM) {
-              turnReady = false; // Next turn is LEFT, wait until left corridor opens
-            } else if (dTurn < -45.0f && ultrasonicFresh(gRightRange.valid, gRightRange.sampleCount, gRightRange.lastReadMs, nowMs) && gRightCm < OPEN_SIDE_CM) {
-              turnReady = false; // Next turn is RIGHT, wait until right corridor opens
-            }
+          Waypoint2D curWp = gWaypoints[gWpIdx];
+          Waypoint2D nxtWp = gWaypoints[gWpIdx + 1];
+          float nextYaw = wrapDeg(atan2f(nxtWp.yCm - curWp.yCm, nxtWp.xCm - curWp.xCm) * 57.2957795f);
+          float dTurn = wrapDeg(nextYaw - gTargetYaw);
+          if (dTurn > 45.0f && ultrasonicFresh(gLeftRange.valid, gLeftRange.sampleCount, gLeftRange.lastReadMs, nowMs) && gLeftCm < OPEN_SIDE_CM) {
+            turnReady = false; // Next turn is LEFT, wait until left corridor opens
+          } else if (dTurn < -45.0f && ultrasonicFresh(gRightRange.valid, gRightRange.sampleCount, gRightRange.lastReadMs, nowMs) && gRightCm < OPEN_SIDE_CM) {
+            turnReady = false; // Next turn is RIGHT, wait until right corridor opens
+          }
 #endif
-        } else if (tr >= (gSegDist + SIDE_ASSIST_MAX_CM) && !waitingForFrontWall) {
-          turnReady = true; // Fallback only when no fresh front obstacle is visible
+        } else if (tr >= (gSegDist + SIDE_ASSIST_MAX_CM)) {
+          turnReady = true; // Fallback when the estimated segment length is exceeded
         }
       } else {
         turnReady = (tr >= gSegDist); // Final segment: stop at Goal
@@ -1481,13 +1519,6 @@ void loop() {
           float ramp = constrain(remainingCm / brakeDistance, 0.0f, 1.0f);
           int16_t crawl = min((int)gCruisePwm, (int)FINAL_APPROACH_MIN_PWM);
           base = (int16_t)lroundf((float)crawl + ((float)gCruisePwm - (float)crawl) * ramp);
-        }
-        // Crawl through the halt envelope on intermediate stages until the
-        // separate reverse trigger is reached; the final stage still hard-stops.
-        if ((gWpIdx + 1) < gNumWaypoints &&
-            ultrasonicFresh(gFrontRange.valid, gFrontRange.sampleCount, gFrontRange.lastReadMs, nowMs) &&
-            gFrontRange.rawCm <= gStopObsCm) {
-          base = min((int)base, (int)FINAL_APPROACH_MIN_PWM);
         }
         if (gPostBackupProbe) base = min((int)base, 110); // Slow, monitored forward recheck.
         if (gPostBackupProbe &&

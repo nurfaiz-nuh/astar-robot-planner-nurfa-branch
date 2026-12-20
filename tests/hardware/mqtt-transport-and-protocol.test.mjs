@@ -413,6 +413,7 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('gBackupClearHits >= BACKUP_CLEAR_HITS_REQUIRED'), 'Reverse must require multiple front clearance samples');
   assert.ok(espGen.code.includes('gFrontRange.rawCm >= BACKUP_CLEAR_CM'), 'Backup must finish only while the latest raw front echo confirms clearance');
   assert.ok(espGen.code.includes('if (gFrontRange.rawCm <= gStopObsCm)'), 'Emergency obstacle detection must use the latest raw front echo and live threshold');
+  assert.ok(espGen.code.includes('gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && gFrontHaltPending'), 'A halted stage must hold at zero PWM while waiting for turn clearance');
   assert.ok(espGen.code.includes('float gStopObsCm = STOP_OBS_CM'), 'Generated ESP32 firmware must initialize the live threshold from the configured default');
   assert.ok(espGen.code.includes('SET_OBSTACLE_STOP'), 'Generated ESP32 firmware must accept live ultrasonic halt-distance updates');
   assert.ok(espGen.code.includes('gState == NAV_MOVING || gState == NAV_TURNING || gState == NAV_BACKUP || gState == NAV_MANUAL'), 'Generated firmware must reject threshold changes while moving or backing up');
@@ -431,7 +432,8 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('medianOfThree'), 'Ultrasonic filtering must reject isolated range spikes');
   assert.ok(espGen.code.includes('valid = measuredCm >= ULTRASONIC_MIN_CM'), 'Missing/out-of-range echoes must be marked invalid');
   assert.ok(espGen.code.includes('gBackupDistanceCm += ds'), 'Reverse odometry must integrate commanded reverse travel');
-  assert.ok(espGen.code.includes('gFrontRange.sampleCount = 0'), 'Backup clearance filtering must discard pre-reverse readings');
+  assert.ok(espGen.code.includes('gFrontHaltPending = true;'), 'The halt threshold must latch the end of forward travel before any reverse recovery');
+  assert.ok(espGen.code.includes('publishEvent(\"FRONT_HALT_BACKUP\"'), 'Reverse recovery may only begin from a halted stage when the planned turn is blocked');
   assert.ok(espGen.code.includes('BACKUP_MAX_DISTANCE_CM'), 'Reverse travel must have a hard distance limit');
   assert.ok(espGen.code.includes('BACKUP_KICK_MS'), 'Reverse must use a short breakaway pulse before cruising');
   assert.ok(espGen.code.includes('wallSteeringCorrection(nowMs) * -0.65f'), 'Reverse must use side sensors for gentle steering correction');
