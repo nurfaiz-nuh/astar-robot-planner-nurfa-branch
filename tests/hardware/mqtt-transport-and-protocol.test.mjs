@@ -351,6 +351,11 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('nowMs >= gLastHostMs'), 'Must guard uint32 underflow on host timeout');
   assert.ok(espGen.code.includes('QUEUE_POSE_CORRECTION'), 'Generated firmware must accept bounded wall-reference corrections');
   assert.ok(espGen.code.includes('if (gPoseCorrectionPending)'), 'Generated firmware must apply queued corrections at the turn boundary');
+  assert.ok(espGen.code.includes('BACKUP_STOP_MS'), 'Generated firmware must stop and settle before obstacle reverse');
+  assert.ok(espGen.code.includes('gFrontCm >= BACKUP_CLEAR_CM'), 'Generated firmware must require measured front clearance before resuming');
+  assert.ok(espGen.code.includes('BACKUP_STOP_MS + BACKUP_MAX_MS'), 'Generated firmware must enforce a bounded reverse window');
+  assert.ok(espGen.code.includes('gMoveDistanceCm'), 'Generated time-based odometry must account for commanded-speed distance');
+  assert.ok(espGen.code.includes('FINAL_BRAKE_DISTANCE_CM'), 'Generated firmware must ramp down before each waypoint and the final goal');
   assert.ok(espGen.code.includes('gOdoPrevL = hal::readAtomicInt32(&gTicksL)'), 'Pose correction must reset encoder integration baselines');
   assert.ok(!espGen.code.includes('setInsecure('), 'Production firmware must NEVER call setInsecure()');
 

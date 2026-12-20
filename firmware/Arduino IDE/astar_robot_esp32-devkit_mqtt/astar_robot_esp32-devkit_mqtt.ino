@@ -117,8 +117,11 @@ int16_t  gTurnStallBoost = 0;
 uint32_t gMoveKickUntilMs = 0;
 uint32_t gMoveStartMs = 0;
 uint32_t gBackupStartMs = 0;
-const float    BACKUP_CLEAR_CM = 15.0f; // Reverse until front wall clears this distance (cm)
-const uint32_t BACKUP_MAX_MS   = 350UL; // Max reverse recovery duration (ms)
+const float    BACKUP_CLEAR_CM = 15.0f; // Required front clearance before resuming navigation
+const uint32_t BACKUP_STOP_MS  = 120UL; // Confirm motor stop before reversing
+const uint32_t BACKUP_MAX_MS   = 700UL; // Reverse timeout; failure to clear becomes a latched safety stop
+const float    FINAL_BRAKE_DISTANCE_CM = 10.0f;
+const int16_t  FINAL_APPROACH_MIN_PWM = 70; // Conservative crawl; calibrate on the actual floor
 uint32_t gManualKickUntilMs = 0;
 int16_t  gManualTargetL = 0, gManualTargetR = 0;
 
@@ -320,6 +323,7 @@ bool gPoseCorrectionPending = false;
 float gPoseCorrectionDx = 0.0f, gPoseCorrectionDy = 0.0f;
 uint8_t gWpIdx = 0;
 float gSegDist = 0.0f, gTargetYaw = START_YAW_DEG;
+float gMoveDistanceCm = 0.0f; // Time-based distance integrated using commanded motor PWM
 int32_t gSegStartL = 0, gSegStartR = 0;
 float gYawInt = 0.0f, gYawPrevErr = 0.0f;
 float gEncInt = 0.0f, gEncPrevErr = 0.0f;
@@ -342,11 +346,17 @@ void updateOdometry(uint32_t nowMs) {
 #if USE_TIME_BASED_NAV
   gOdoPrevL = curL;
   gOdoPrevR = curR;
-  if (gState == NAV_MOVING) {
-    float ds = gStraightCmPerSec * dtSec;
+  if (gState == NAV_MOVING || gState == NAV_BACKUP) {
+    // Scale the calibrated cruise speed by the actual commanded PWM. This makes
+    // the pose estimate follow the final-approach speed ramp and reverse motion.
+    float pwmAvg = 0.5f * (fabsf((float)gLastLPwm) + fabsf((float)gLastRPwm));
+    float pwmScale = constrain(pwmAvg / (float)DRIVE_CRUISE_PWM, 0.0f, 1.5f);
+    float ds = gStraightCmPerSec * pwmScale * dtSec;
+    float dir = (gState == NAV_BACKUP) ? -1.0f : 1.0f;
     float rad = gYawDeg * 0.01745329f;
-    gPosX += ds * cosf(rad);
-    gPosY += ds * sinf(rad);
+    if (gState == NAV_MOVING) gMoveDistanceCm += ds;
+    gPosX += dir * ds * cosf(rad);
+    gPosY += dir * ds * sinf(rad);
   }
 #else
   int32_t dR = curR - gOdoPrevR;
@@ -1033,14 +1043,28 @@ void loop() {
     if (!gImuOk) { safeStop(FAULT_IMU); }
     else if (HOST_CMD_TO_MS > 0 && gLastHostMs > 0 && nowMs >= gLastHostMs && (nowMs - gLastHostMs) > HOST_CMD_TO_MS) { safeStop(FAULT_COMM_TIMEOUT); }
     else if (gState == NAV_BACKUP) {
-      if (gFrontCm >= BACKUP_CLEAR_CM || (nowMs - gBackupStartMs) >= BACKUP_MAX_MS) {
+      // Hold still first, then reverse until the front sensor confirms clearance.
+      if ((nowMs - gBackupStartMs) < BACKUP_STOP_MS) {
+        setMotors(0, 0);
+        gLastLPwm = 0; gLastRPwm = 0;
+      } else if (gFrontCm >= BACKUP_CLEAR_CM) {
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
         gObsHits = 0;
         gFrontTurnHits = 0;
         gWpIdx++;
-        publishEvent("FRONT_WALL_TURN", gActiveMissionId);
-        beginWp(gWpIdx);
+        if (gWpIdx < gNumWaypoints) {
+          publishEvent("FRONT_WALL_CLEAR", gActiveMissionId);
+          // beginWp computes the next heading; the IMU closes the turn loop.
+          beginWp(gWpIdx);
+        } else {
+          safeStop(FAULT_OBSTACLE);
+        }
+      } else if ((nowMs - gBackupStartMs) >= (BACKUP_STOP_MS + BACKUP_MAX_MS)) {
+        // Never continue the route merely because the reverse timer expired.
+        setMotors(0, 0);
+        gLastLPwm = 0; gLastRPwm = 0;
+        safeStop(FAULT_OBSTACLE);
       } else {
         int16_t rev = -gCruisePwm;
         gLastLPwm = rev; gLastRPwm = rev;
@@ -1052,9 +1076,9 @@ void loop() {
       if (gState == NAV_MOVING && (gWpIdx + 1) < gNumWaypoints && (nowMs - gMoveStartMs) > 250UL) {
         gBackupStartMs = nowMs;
         gState = NAV_BACKUP;
-        int16_t rev = -gCruisePwm;
-        gLastLPwm = rev; gLastRPwm = rev;
-        setMotors(gLastLPwm, gLastRPwm);
+        // Stop and settle before applying reverse torque.
+        gLastLPwm = 0; gLastRPwm = 0;
+        setMotors(0, 0);
         publishEvent("FRONT_WALL_BACKUP", gActiveMissionId);
       } else {
         safeStop(FAULT_OBSTACLE);
@@ -1084,6 +1108,7 @@ void loop() {
           gSegStartL = hal::readAtomicInt32(&gTicksL);
           gSegStartR = hal::readAtomicInt32(&gTicksR);
           resetStraightPid();
+          gMoveDistanceCm = 0.0f;
           gMoveStartMs = nowMs;
           gMoveKickUntilMs = nowMs + KICK_MS;
           gState = NAV_MOVING;
@@ -1128,7 +1153,7 @@ void loop() {
       }
     } else if (gState == NAV_MOVING) {
 #if USE_TIME_BASED_NAV
-      float tr = ((float)(nowMs - gMoveStartMs) * 0.001f) * gStraightCmPerSec;
+      float tr = gMoveDistanceCm;
 #else
       int32_t dR = hal::readAtomicInt32(&gTicksR) - gSegStartR;
 #if SINGLE_ENCODER_RIGHT
@@ -1217,6 +1242,15 @@ void loop() {
         float yawBlend = (uWall != 0.0f) ? (0.45f * uYaw) : uYaw;
         int16_t corr = (int16_t)constrain(uWall + yawBlend + uEnc, -60.0f, 60.0f);
         int16_t base = ((long)(nowMs - gMoveKickUntilMs) < 0) ? gKickPwm : gCruisePwm;
+        // Ramp down near every waypoint, including the final goal, without
+        // dropping below a conservative crawl PWM that can still move the robot.
+        float brakeDistance = fminf(FINAL_BRAKE_DISTANCE_CM, fmaxf(2.0f, gSegDist * 0.5f));
+        float remainingCm = gSegDist - tr;
+        if (remainingCm < brakeDistance) {
+          float ramp = constrain(remainingCm / brakeDistance, 0.0f, 1.0f);
+          int16_t crawl = min((int)gCruisePwm, (int)FINAL_APPROACH_MIN_PWM);
+          base = (int16_t)lroundf((float)crawl + ((float)gCruisePwm - (float)crawl) * ramp);
+        }
         gLastLPwm = constrain(base - corr, -MAX_PWM, MAX_PWM);
         gLastRPwm = constrain(base + corr, -MAX_PWM, MAX_PWM);
         setMotors(gLastLPwm, gLastRPwm);
