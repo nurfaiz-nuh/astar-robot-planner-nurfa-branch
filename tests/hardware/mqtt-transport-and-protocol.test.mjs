@@ -408,6 +408,8 @@ await test('7. ESP32-only MQTT compatibility, AVR blocking, and TLS CA firmware 
   assert.ok(espGen.code.includes('BACKUP_DISTANCE_CM_DEFAULT = 5.0f'), 'Generated firmware must initialize the reverse travel target from configuration');
   assert.ok(espGen.code.includes('obstacleBackupDistanceCm') && espGen.code.includes('backupDistanceCm'), 'Telemetry must report reverse target and estimated distance progress');
   assert.ok(espGen.code.includes('SET_BACKUP_DISTANCE'), 'Generated firmware must accept live reverse-distance updates');
+  assert.ok(espGen.code.includes('char tel[1024]'), 'Generated firmware telemetry buffer must accommodate expanded JSON');
+  assert.ok(espGen.code.includes('if (telLen > 0 && (size_t)telLen < sizeof(tel))'), 'Generated firmware must never publish truncated telemetry JSON');
   assert.ok(espGen.code.includes('gBackupClearHits >= BACKUP_CLEAR_HITS_REQUIRED'), 'Reverse must require multiple front clearance samples');
   assert.ok(espGen.code.includes('gFrontRange.rawCm >= BACKUP_CLEAR_CM'), 'Backup must finish only while the latest raw front echo confirms clearance');
   assert.ok(espGen.code.includes('if (gFrontRange.rawCm <= gStopObsCm)'), 'Emergency obstacle detection must use the latest raw front echo and live threshold');

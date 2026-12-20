@@ -1993,25 +1993,29 @@ void loop() {
 
   if (gMqtt.connected() && (nowMs - gLastTelMs >= 250UL)) {
     gLastTelMs = nowMs;
-    char tel[512];
+    char tel[1024];
     int32_t encL = hal::readAtomicInt32(&gTicksL);
     int32_t encR = hal::readAtomicInt32(&gTicksR);
 #if HAS_TRIPLE_ULTRASONIC
-    snprintf(tel, sizeof(tel),
+    int telLen = snprintf(tel, sizeof(tel),
              "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"leftCm\\":%.1f,\\"frontCm\\":%.1f,\\"obstacleStopCm\\":%.1f,\\"obstacleBackupTriggerCm\\":%.1f,\\"obstacleBackupDistanceCm\\":%.1f,\\"backupDistanceCm\\":%.1f,\\"stageIndex\\":%u,\\"stageCount\\":%u,\\"postBackupProbe\\":%s,\\"rightCm\\":%.1f,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
              gPosX, gPosY, gYawDeg, gLeftCm, gFrontCm, gStopObsCm, gBackupTriggerCm, gBackupTargetCm, gBackupDistanceCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gRightCm, gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #else
-    snprintf(tel, sizeof(tel),
+    int telLen = snprintf(tel, sizeof(tel),
              "{\\"v\\":\\"%s\\",\\"tMs\\":%lu,\\"mcu\\":\\"%s\\",\\"board\\":\\"%s\\",\\"fwVersion\\":\\"%s\\",\\"xCm\\":%.1f,\\"yCm\\":%.1f,\\"yawDeg\\":%.1f,\\"frontCm\\":%.1f,\\"obstacleStopCm\\":%.1f,\\"obstacleBackupTriggerCm\\":%.1f,\\"obstacleBackupDistanceCm\\":%.1f,\\"backupDistanceCm\\":%.1f,\\"stageIndex\\":%u,\\"stageCount\\":%u,\\"postBackupProbe\\":%s,\\"lPwm\\":%d,\\"rPwm\\":%d,\\"encLeftTicks\\":%ld,\\"encRightTicks\\":%ld,\\"imuOk\\":%s,\\"navState\\":\\"%s\\",\\"armed\\":%s,\\"fault\\":\\"%s\\",\\"missionId\\":\\"%s\\",\\"dataSource\\":\\"mqtt_hardware\\"}",
              MQTT_PROTO_VER, (unsigned long)nowMs, TARGET_MCU, TARGET_BOARD, FW_VERSION,
              gPosX, gPosY, gYawDeg, gFrontCm, gStopObsCm, gBackupTriggerCm, gBackupTargetCm, gBackupDistanceCm, (unsigned)gStageIndex, (unsigned)gNumWaypoints, gPostBackupProbe ? "true" : "false", gLastLPwm, gLastRPwm, (long)encL, (long)encR,
              gImuOk ? "true" : "false", navStateName(gState), gArmed ? "true" : "false",
              faultName(gFault), gActiveMissionId);
 #endif
-    gMqtt.publish(gTopicTel, tel, false);
+    if (telLen > 0 && (size_t)telLen < sizeof(tel)) {
+      gMqtt.publish(gTopicTel, tel, false);
+    } else {
+      Serial.printf("[MQTT] Telemetry JSON overflow: required=%d capacity=%u\n", telLen, (unsigned)sizeof(tel));
+    }
   }
 }
 `;
