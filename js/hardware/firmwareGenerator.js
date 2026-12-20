@@ -609,6 +609,9 @@ const uint32_t TURN_SETTLE_MS    = 120UL;
 uint32_t gTurnPulseMs = 0;
 bool gTurnPulseActive = false;
 uint32_t gTurnSettleMs = 0;
+uint32_t gTurnStallMs = 0;
+float    gTurnBestErr = 180.0f;
+int16_t  gTurnStallBoost = 0;
 uint32_t gMoveKickUntilMs = 0;
 uint32_t gMoveStartMs = 0;
 uint32_t gManualKickUntilMs = 0;
@@ -920,6 +923,9 @@ void beginWp(uint8_t idx) {
   gTurnPulseActive = false;
   gTurnSettleMs = 0;
   gTurnPulseMs = millis();
+  gTurnStallMs = millis();
+  gTurnBestErr = 180.0f;
+  gTurnStallBoost = 0;
   gState = NAV_TURNING;
 }
 
@@ -1515,6 +1521,9 @@ void loop() {
         setMotors(0, 0);
         gLastLPwm = 0; gLastRPwm = 0;
         gTurnPulseActive = false;
+        gTurnStallBoost = 0;
+        gTurnBestErr = 180.0f;
+        gTurnStallMs = nowMs;
         if (gTurnSettleMs == 0) gTurnSettleMs = nowMs;
         if (nowMs - gTurnSettleMs >= TURN_SETTLE_MS) {
           gTurnSettleMs = 0;
@@ -1529,24 +1538,34 @@ void loop() {
         gTurnSettleMs = 0;
         int8_t dir = (err > 0.0f) ? 1 : -1;
         float absErr = fabsf(err);
+        if (absErr < gTurnBestErr - 1.0f) {
+          gTurnBestErr = absErr;
+          gTurnStallMs = nowMs;
+        } else if (nowMs - gTurnStallMs >= 350UL) {
+          int16_t maxBoostCap = (int16_t)constrain(max((int)gKickPwm, (int)gTurnMaxPwm) - (int)gTurnMinPwm, 0, 255);
+          if (gTurnStallBoost < maxBoostCap) gTurnStallBoost = (int16_t)min((int)gTurnStallBoost + 15, (int)maxBoostCap);
+          gTurnStallMs = nowMs;
+        }
         if (absErr > TURN_SLOW_DEG) {
-          // Far from target: smooth linear PWM scaled by gTurnScale
+          // Far from target: smooth linear PWM scaled by gTurnScale (+ anti-stall boost if stuck)
           float frac = constrain((absErr - TURN_SLOW_DEG) / 68.0f, 0.0f, 1.0f);
           int16_t maxScaled = (int16_t)constrain((float)MAX_PWM * gTurnScale, (float)gTurnMinPwm, (float)gTurnMaxPwm);
-          int16_t p = (int16_t)(gTurnMinPwm + frac * (float)(maxScaled - gTurnMinPwm));
+          int16_t p = (int16_t)constrain((int)(gTurnMinPwm + frac * (float)(maxScaled - gTurnMinPwm)) + (int)gTurnStallBoost, 0, 255);
           gLastLPwm = -dir * p; gLastRPwm = dir * p;
           setMotors(gLastLPwm, gLastRPwm);
           gTurnPulseActive = true;
           gTurnPulseMs = nowMs;
         } else {
-          // Near target: pulse-and-coast (no bang-bang wobble across deadband!)
-          uint32_t waitMs = gTurnPulseActive ? TURN_PULSE_ON_MS : TURN_PULSE_OFF_MS;
+          // Near target: pulse-and-coast with anti-stall boost (breaks stiction on undershoot)
+          uint32_t onMs = TURN_PULSE_ON_MS + ((gTurnStallBoost > 0) ? 18UL : 0UL);
+          uint32_t waitMs = gTurnPulseActive ? onMs : TURN_PULSE_OFF_MS;
           if (nowMs - gTurnPulseMs >= waitMs) {
             gTurnPulseActive = !gTurnPulseActive;
             gTurnPulseMs = nowMs;
           }
           if (gTurnPulseActive) {
-            gLastLPwm = -dir * gTurnMinPwm; gLastRPwm = dir * gTurnMinPwm;
+            int16_t pulsePwm = (int16_t)constrain((int)gTurnMinPwm + (int)gTurnStallBoost, 0, max((int)gKickPwm, (int)gTurnMaxPwm));
+            gLastLPwm = -dir * pulsePwm; gLastRPwm = dir * pulsePwm;
           } else {
             gLastLPwm = 0; gLastRPwm = 0;
           }
