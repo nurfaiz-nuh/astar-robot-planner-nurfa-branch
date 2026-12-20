@@ -470,6 +470,25 @@ export class HardwareWorkspaceController {
       }
     });
 
+    $('btn-hw-set-backup-trigger')?.addEventListener('click', async () => {
+      const adapter = this.#getActiveMqttAdapter();
+      if (!adapter) return;
+      const el = $('hw-backup-trigger-cm');
+      const raw = el && el.value !== '' ? Number(el.value) : NaN;
+      if (!Number.isFinite(raw) || raw < 1 || raw > 30) {
+        showToast(this.toastRegion, { message: 'Jarak pemicu reverse harus berada dalam rentang 1–30 cm.', tone: 'error' });
+        return;
+      }
+      const backupCm = Math.round(raw);
+      if (el) el.value = String(backupCm);
+      const res = await adapter.sendCommand('SET_BACKUP_TRIGGER', { backupCm });
+      if (res && !res.ok) {
+        showToast(this.toastRegion, { message: `Pengaturan jarak reverse gagal: ${res.error}`, tone: 'error' });
+      } else {
+        showToast(this.toastRegion, { message: `Reverse akan dimulai saat sensor depan membaca ${backupCm} cm atau kurang.`, tone: 'success' });
+      }
+    });
+
     $('btn-hw-set-tuning')?.addEventListener('click', async () => {
       const adapter = this.#getActiveMqttAdapter();
       if (!adapter) return;
@@ -1099,6 +1118,17 @@ export class HardwareWorkspaceController {
           const obstacleInput = $('hw-obstacle-stop-cm');
           if (obstacleInput) obstacleInput.value = String(Math.round(nextTel.obstacleStopCm));
         }
+        if (Number.isFinite(nextTel.obstacleBackupTriggerCm)) {
+          const backupInput = $('hw-backup-trigger-cm');
+          if (backupInput) backupInput.value = String(Math.round(nextTel.obstacleBackupTriggerCm));
+        }
+        if ($('state-stage')) {
+          $('state-stage').textContent = Number.isFinite(nextTel.stageCount) && nextTel.stageCount > 0
+            ? (Number.isFinite(nextTel.stageIndex) && nextTel.stageIndex >= 1
+              ? `STAGE ${nextTel.stageIndex}/${nextTel.stageCount}`
+              : `${nextTel.stageCount} STAGES READY`)
+            : '—';
+        }
         this._recordManualSample?.(nextTel);
         // Log telemetry every 10th frame (~2.5s) so TX/ACK/STATUS/EVENT lines stay visible
         this.mqttTelLogCount = (this.mqttTelLogCount + 1) % 10;
@@ -1336,6 +1366,7 @@ export class HardwareWorkspaceController {
     if ($('btn-hw-set-speed')) $('btn-hw-set-speed').disabled = !g.canCalibrateImu;
     if ($('btn-hw-set-tuning')) $('btn-hw-set-tuning').disabled = !g.canCalibrateImu;
     if ($('btn-hw-set-obstacle-stop')) $('btn-hw-set-obstacle-stop').disabled = !g.canCalibrateImu;
+    if ($('btn-hw-set-backup-trigger')) $('btn-hw-set-backup-trigger').disabled = !g.canCalibrateImu;
 
     for (const id of ['btn-wasd-w', 'btn-wasd-a', 'btn-wasd-s', 'btn-wasd-d', 'btn-wasd-stop']) {
       const el = $(id);

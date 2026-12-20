@@ -144,13 +144,17 @@ await test('3. Incoming command validation: malformed, sequence, duplicate, expi
 await test('4. Telemetry parsing, ACK parsing, and stale retained status detection', () => {
   const tel = parseMqttTelemetry(JSON.stringify({
     v: '1.0', tMs: 500, mcu: 'ESP32', board: 'esp32-devkit', fwVersion: '4.1.0-MQTT',
-    xCm: 109.0, yCm: 15.0, yawDeg: 180.0, frontCm: 42.3, obstacleStopCm: 24, lPwm: 0, rPwm: 0,
+    xCm: 109.0, yCm: 15.0, yawDeg: 180.0, frontCm: 42.3, obstacleStopCm: 24,
+    obstacleBackupTriggerCm: 5, stageIndex: 3, stageCount: 5, lPwm: 0, rPwm: 0,
     encLeftTicks: 120, encRightTicks: 118, imuOk: true, navState: 'DISARMED', armed: false, fault: 'NONE'
   }));
   assert.equal(tel.ok, true);
   assert.equal(tel.telemetry.dataSource, 'mqtt_hardware');
   assert.equal(tel.telemetry.encLeftTicks, 120);
   assert.equal(tel.telemetry.obstacleStopCm, 24);
+  assert.equal(tel.telemetry.obstacleBackupTriggerCm, 5);
+  assert.equal(tel.telemetry.stageIndex, 3);
+  assert.equal(tel.telemetry.stageCount, 5);
 
   const ack = parseMqttAck(JSON.stringify({ v: '1.0', cmdId: 'cmd-1-aa', cmd: 'PING', ok: true, code: 'PONG' }));
   assert.equal(ack.ok, true);
@@ -191,6 +195,14 @@ await test('5. Mock MQTT transport: lifecycle, ACK, duplicate/expired rejection,
   assert.equal(mock.device.obstacleStopCm, 24);
   assert.equal(events.filter((e) => e.type === 'rx' && e.parsed?.type === 'telemetry').at(-1).parsed.obstacleStopCm, 24);
   assert.throws(() => createCommandEnvelope({ cmd: 'SET_OBSTACLE_STOP', seq: 99, args: { stopCm: 51 } }));
+
+  // Reverse trigger is a separate live-tunable value and is reported independently.
+  const backupTrigger = await mock.sendCommand('SET_BACKUP_TRIGGER', { backupCm: 5 });
+  assert.equal(backupTrigger.ok, true);
+  assert.equal(backupTrigger.ack.code, 'BACKUP_TRIGGER_OK');
+  assert.equal(mock.device.obstacleBackupTriggerCm, 5);
+  assert.equal(events.filter((e) => e.type === 'rx' && e.parsed?.type === 'telemetry').at(-1).parsed.obstacleBackupTriggerCm, 5);
+  assert.throws(() => createCommandEnvelope({ cmd: 'SET_BACKUP_TRIGGER', seq: 100, args: { backupCm: 31 } }));
 
   // Duplicate cmdId rejected
   const dup = await mock.sendCommand('PING', {}, { cmdId: ping.cmdId });

@@ -762,6 +762,10 @@
                 <div class="metric-item"><span class="metric-label">Telemetry</span><strong id="state-telemetry" class="metric-value mono">Belum Ada</strong></div>
                 <div class="metric-item"><span class="metric-label">Status Robot</span><strong id="state-robot" class="metric-value mono">DISARMED</strong></div>
               </div>
+              <div class="metric-item" style="margin-top: var(--space-2);">
+                <span class="metric-label">Mission Stage</span>
+                <strong id="state-stage" class="metric-value mono">—</strong>
+              </div>
 
               <!-- MQTT Wireless (EMQX Cloud WSS) Controls -->
               <div id="monitor-mqtt-panel" class="panel-section" hidden>
@@ -826,12 +830,17 @@
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-speed" disabled title="Kirim nilai STRAIGHT_CM_PER_SEC baru ke ESP32 tanpa flash ulang">Set Skala</button>
               </div>
               <div class="action-row" style="margin-top: var(--space-3); gap: var(--space-3); flex-wrap: wrap;">
-                <label class="inline-control" for="hw-obstacle-stop-cm" title="Jarak sensor ultrasonik depan untuk memicu pengereman dan manuver reverse. Berlaku saat robot diam.">
+                <label class="inline-control" for="hw-obstacle-stop-cm" title="Jarak hard-halt saat robot menjalankan stage lurus terakhir.">
                   <span>Ultrasonic Halt (cm)</span>
-                  <input type="number" id="hw-obstacle-stop-cm" class="text-input mono" value="16" min="5" max="50" step="1" inputmode="numeric" aria-label="Jarak pemicu halt ultrasonik depan, 5 sampai 50 sentimeter" style="width: 78px;">
+                  <input type="number" id="hw-obstacle-stop-cm" class="text-input mono" value="16" min="5" max="50" step="1" inputmode="numeric" aria-label="Jarak halt ultrasonik, 5 sampai 50 sentimeter" style="width: 78px;">
                 </label>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-obstacle-stop" disabled title="Terapkan jarak halt ultrasonik ke ESP32 tanpa flash ulang; robot harus diam">Terapkan Jarak Halt</button>
-                <span class="panel-subtitle">Rentang 5–50 cm · default 16 cm · runtime (reset ke default saat ESP32 reboot)</span>
+                <label class="inline-control" for="hw-backup-trigger-cm" title="Jarak baca sensor depan untuk memulai stage reverse sebelum robot melanjutkan ke stage berikutnya.">
+                  <span>Reverse Trigger (cm)</span>
+                  <input type="number" id="hw-backup-trigger-cm" class="text-input mono" value="5" min="1" max="30" step="1" inputmode="numeric" aria-label="Jarak pemicu reverse, 1 sampai 30 sentimeter" style="width: 78px;">
+                </label>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-hw-set-backup-trigger" disabled title="Terapkan jarak pemicu reverse ke ESP32 tanpa flash ulang; robot harus diam">Terapkan Reverse</button>
+                <span class="panel-subtitle">Halt: 5–50 cm (default 16) · Reverse: 1–30 cm (default 5) · runtime (reset saat reboot); stage antara merayap di zona halt.</span>
               </div>
               <div id="monitor-safety-reason" class="panel-subtitle" role="status" aria-live="polite" style="margin-top: var(--space-2);">
                 Hubungkan perangkat dan pastikan telemetry aktif (fresh) sebelum mengaktifkan ARM atau GO.

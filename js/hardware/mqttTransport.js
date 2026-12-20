@@ -867,6 +867,9 @@ export class MockMqttTransport extends BaseTransportAdapter {
       leftCm: 38.0,
       frontCm: 46.0,
       obstacleStopCm: 16.0,
+      obstacleBackupTriggerCm: 5.0,
+      stageIndex: 0,
+      stageCount: 0,
       rightCm: 41.0,
       lPwm: 0,
       rPwm: 0,
@@ -1071,7 +1074,7 @@ export class MockMqttTransport extends BaseTransportAdapter {
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'SPEED_OK', `Straight speed set to ${d.straightCmPerSec} cm/s.`) };
     }
     if (cmd === 'SET_OBSTACLE_STOP') {
-      if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'MANUAL') {
+      if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'BACKUP' || d.navState === 'MANUAL') {
         return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before changing the ultrasonic halt distance.') };
       }
       const stopCm = Number(args?.stopCm);
@@ -1081,6 +1084,18 @@ export class MockMqttTransport extends BaseTransportAdapter {
       d.obstacleStopCm = Number(stopCm.toFixed(1));
       this.#emitTelemetry();
       return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'OBSTACLE_STOP_OK', `Front ultrasonic halt distance set to ${d.obstacleStopCm.toFixed(1)} cm.`) };
+    }
+    if (cmd === 'SET_BACKUP_TRIGGER') {
+      if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'BACKUP' || d.navState === 'MANUAL') {
+        return { ok: false, error: 'ROBOT_MOVING', ack: this.#emitAck(cmdId, cmd, false, 'ROBOT_MOVING', 'Stop robot before changing the reverse trigger distance.') };
+      }
+      const backupCm = Number(args?.backupCm);
+      if (!Number.isFinite(backupCm) || backupCm < 1 || backupCm > 30) {
+        return { ok: false, error: 'INVALID_BACKUP_TRIGGER', ack: this.#emitAck(cmdId, cmd, false, 'INVALID_BACKUP_TRIGGER', 'backupCm must be in [1, 30].') };
+      }
+      d.obstacleBackupTriggerCm = Number(backupCm.toFixed(1));
+      this.#emitTelemetry();
+      return { ok: true, ack: this.#emitAck(cmdId, cmd, true, 'BACKUP_TRIGGER_OK', `Reverse trigger set to ${d.obstacleBackupTriggerCm.toFixed(1)} cm.`) };
     }
     if (cmd === 'SET_TUNING') {
       if (d.navState === 'MOVING' || d.navState === 'TURNING' || d.navState === 'MANUAL') {
@@ -1242,6 +1257,9 @@ export class MockMqttTransport extends BaseTransportAdapter {
       leftCm: Number((d.leftCm ?? 38.0).toFixed(1)),
       frontCm: Number(d.frontCm.toFixed(1)),
       obstacleStopCm: Number((d.obstacleStopCm ?? 16).toFixed(1)),
+      obstacleBackupTriggerCm: Number((d.obstacleBackupTriggerCm ?? 5).toFixed(1)),
+      stageIndex: d.stageIndex ?? 0,
+      stageCount: d.stageCount ?? d.activeMission?.waypoints?.length ?? 0,
       rightCm: Number((d.rightCm ?? 41.0).toFixed(1)),
       lPwm: d.lPwm,
       rPwm: d.rPwm,

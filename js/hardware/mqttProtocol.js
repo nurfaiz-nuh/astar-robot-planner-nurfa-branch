@@ -37,6 +37,7 @@ export const MQTT_COMMANDS = Object.freeze([
   'RESET_ENC',
   'SET_SPEED',
   'SET_OBSTACLE_STOP',
+  'SET_BACKUP_TRIGGER',
   'SET_TUNING',
   'SET_POSE',
   'QUEUE_POSE_CORRECTION',
@@ -189,6 +190,11 @@ export function validateCommandArgs(cmd, args = {}) {
     const stopCm = Number(args.stopCm);
     if (!Number.isFinite(stopCm) || stopCm < 5 || stopCm > 50) {
       return { ok: false, error: 'SET_OBSTACLE_STOP requires finite args.stopCm in [5, 50].' };
+    }
+  } else if (cmd === 'SET_BACKUP_TRIGGER') {
+    const backupCm = Number(args.backupCm);
+    if (!Number.isFinite(backupCm) || backupCm < 1 || backupCm > 30) {
+      return { ok: false, error: 'SET_BACKUP_TRIGGER requires finite args.backupCm in [1, 30].' };
     }
   } else if (cmd === 'SET_TUNING') {
     for (const k of ['kickPwm', 'cruisePwm', 'turnMinPwm', 'turnMaxPwm']) {
@@ -397,6 +403,9 @@ export function parseMqttTelemetry(rawPayload, defaultSource = 'mqtt_hardware') 
         leftCm: Number.isFinite(Number(obj.leftCm)) ? Number(obj.leftCm) : null,
         frontCm: Number.isFinite(Number(obj.frontCm)) ? Number(obj.frontCm) : null,
         obstacleStopCm: Number.isFinite(Number(obj.obstacleStopCm)) ? Number(obj.obstacleStopCm) : null,
+        obstacleBackupTriggerCm: Number.isFinite(Number(obj.obstacleBackupTriggerCm)) ? Number(obj.obstacleBackupTriggerCm) : null,
+        stageIndex: Number.isFinite(Number(obj.stageIndex)) ? Number(obj.stageIndex) : null,
+        stageCount: Number.isFinite(Number(obj.stageCount)) ? Number(obj.stageCount) : null,
         rightCm: Number.isFinite(Number(obj.rightCm)) ? Number(obj.rightCm) : null,
         lPwm: Number.isFinite(Number(obj.lPwm)) ? Number(obj.lPwm) : 0,
         rPwm: Number.isFinite(Number(obj.rPwm)) ? Number(obj.rPwm) : 0,
